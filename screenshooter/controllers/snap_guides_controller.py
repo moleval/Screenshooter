@@ -4,10 +4,18 @@
 и других объектов с временными направляющими.
 """
 
+import math
+
 from PyQt5.QtCore import QPointF, QRectF, Qt
 from PyQt5.QtGui import QColor, QPen
 from PyQt5.QtWidgets import QGraphicsLineItem, QGraphicsSimpleTextItem, QGraphicsItem
 from PyQt5.QtGui import QFont
+
+from .annotation_snap_controller import (
+    add_point_snap_guide,
+    annotation_snap_targets,
+    collect_annotation_snap_targets,
+)
 
 
 class SnapGuidesController:
@@ -25,10 +33,30 @@ class SnapGuidesController:
         self.view = view
         self._scene = view.scene()
         self._drag_rects = []
+        self._drag_items = []
+        self._drag_anchors = []
+        self._point_targets = []
         self._candidate_x = []
         self._candidate_y = []
         self._guides = []
         self._guide_labels = []
+
+    @staticmethod
+    def _item_anchor_points(item):
+        """Точки перемещаемого элемента, которые могут притягиваться к целям."""
+        targets = annotation_snap_targets(item)
+        if targets:
+            return [target.point for target in targets]
+        rect = item.sceneBoundingRect()
+        if rect.isEmpty():
+            return []
+        return [
+            rect.center(),
+            rect.topLeft(),
+            rect.topRight(),
+            rect.bottomLeft(),
+            rect.bottomRight(),
+        ]
 
     def begin_drag(self, items, background_item):
         """Фиксирует исходную геометрию drag-группы и оси привязки."""
@@ -39,6 +67,18 @@ class SnapGuidesController:
             for item in items
             if item is not None and item.scene() is self._scene
         ]
+        self._drag_items = [
+            item for item in items
+            if item is not None and item.scene() is self._scene
+        ]
+        self._drag_anchors = []
+        for item in self._drag_items:
+            self._drag_anchors.extend(self._item_anchor_points(item))
+        self._point_targets = collect_annotation_snap_targets(
+            self._scene,
+            exclude=list(selected) + [background_item],
+            background_item=background_item,
+        )
 
         self._candidate_x = []
         self._candidate_y = []
@@ -81,6 +121,17 @@ class SnapGuidesController:
         if zoom < 1e-6:
             zoom = 1.0
         threshold = self.SNAP_DISTANCE_PX / zoom
+
+        if snap_x and snap_y and self._drag_anchors and self._point_targets:
+            point_snap = self._find_point_snap(delta, threshold)
+            if point_snap is not None:
+                target, anchor = point_snap
+                adjusted = QPointF(
+                    target.point.x() - anchor.x(),
+                    target.point.y() - anchor.y(),
+                )
+                self._show_guides(point_target=target)
+                return adjusted
 
         group_rect = self._union_rects(
             [QRectF(rect).translated(delta.x(), delta.y()) for rect in self._drag_rects]
@@ -185,6 +236,24 @@ class SnapGuidesController:
         )
         return result
 
+    def _find_point_snap(self, delta, threshold):
+        """Ищет ближайшую пару «якорь перемещаемого объекта — цель»."""
+        best = None
+        best_distance = None
+        for anchor in self._drag_anchors:
+            moved = QPointF(anchor.x() + delta.x(), anchor.y() + delta.y())
+            for target in self._point_targets:
+                distance = math.hypot(
+                    target.point.x() - moved.x(),
+                    target.point.y() - moved.y(),
+                )
+                if distance > threshold:
+                    continue
+                if best is None or distance < best_distance - 1e-9:
+                    best = (target, anchor)
+                    best_distance = distance
+        return best
+
     @staticmethod
     def _find_all_best(values, candidates, threshold):
         best_distance = None
@@ -215,8 +284,17 @@ class SnapGuidesController:
         return guides[0] if guides else None
 
     def _show_guides(self, x_guides=None, y_guides=None, group_rect=None,
-                     multi_snap=False):
+                     multi_snap=False, point_target=None):
         self.clear_guides()
+        if point_target is not None:
+            zoom = abs(self.view.transform().m11())
+            if zoom < 1e-6:
+                zoom = 1.0
+            add_point_snap_guide(
+                self._scene, point_target, self._guides,
+                self._guide_labels, zoom,
+            )
+            return
         x_guides = x_guides or []
         y_guides = y_guides or []
         bg = getattr(self.view.image_editor, "background_item", None)

@@ -30,6 +30,38 @@ from screenshooter.integration_startup import IntegrationStartupAudit
 
 
 LOCAL_SERVER_NAME = "Screenshooter.App.1.0"
+MAX_IPC_PAYLOAD_BYTES = 16 * 1024
+SUPPORTED_IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg", ".bmp")
+
+
+def _is_supported_image_path(path):
+    return os.path.splitext(path)[1].lower() in SUPPORTED_IMAGE_EXTENSIONS
+
+
+def _consume_ipc_buffer(pending, chunk, max_payload=MAX_IPC_PAYLOAD_BYTES):
+    """Накапливает байты до переводов строки и возвращает готовые пути.
+
+    Возвращает tuple: (paths, remaining_buffer, overflow). Частично
+    пришедшая UTF-8 строка остаётся в буфере до следующего readyRead.
+    """
+    pending = (pending or b"") + bytes(chunk or b"")
+    paths = []
+    overflow = False
+    while b"\n" in pending:
+        raw_line, pending = pending.split(b"\n", 1)
+        if len(raw_line) > max_payload:
+            overflow = True
+            continue
+        try:
+            path = raw_line.decode("utf-8").strip()
+        except UnicodeDecodeError:
+            continue
+        if path and _is_supported_image_path(path):
+            paths.append(path)
+    if len(pending) > max_payload:
+        overflow = True
+        pending = b""
+    return paths, pending, overflow
 
 
 def get_lock_file_path():
@@ -56,11 +88,16 @@ def _image_argument():
 
 def _send_to_running_instance(image_path):
     """Передаёт путь уже работающему экземпляру через локальный сокет."""
+    path = image_path or ""
+    if "\n" in path or "\r" in path:
+        return False
+    payload = path.encode("utf-8") + b"\n"
+    if len(payload) > MAX_IPC_PAYLOAD_BYTES:
+        return False
     socket = QLocalSocket()
     socket.connectToServer(LOCAL_SERVER_NAME)
     if not socket.waitForConnected(1500):
         return False
-    payload = (image_path or "").encode("utf-8") + b"\n"
     socket.write(payload)
     socket.flush()
     delivered = socket.waitForBytesWritten(1500)
@@ -123,21 +160,31 @@ def main():
 
     def receive_payload(socket):
         data = bytes(socket.readAll())
-        for line in data.splitlines():
-            try:
-                path = line.decode("utf-8").strip()
-            except UnicodeDecodeError:
-                continue
-            if path:
-                open_image(path)
-        socket.disconnectFromServer()
+        if not data:
+            return
+        pending = getattr(socket, "_screenshooter_ipc_buffer", b"")
+        paths, pending, overflow = _consume_ipc_buffer(pending, data)
+        socket._screenshooter_ipc_buffer = pending
+        for path in paths:
+            open_image(path)
+        if overflow:
+            socket._screenshooter_ipc_buffer = b""
+            socket.disconnectFromServer()
+
+    def forget_socket(socket):
+        socket._screenshooter_ipc_buffer = b""
+        socket.deleteLater()
 
     def receive_connections():
         while local_server.hasPendingConnections():
             socket = local_server.nextPendingConnection()
             socket.setParent(local_server)
+            socket._screenshooter_ipc_buffer = b""
             socket.readyRead.connect(
                 lambda current_socket=socket: receive_payload(current_socket)
+            )
+            socket.disconnected.connect(
+                lambda current_socket=socket: forget_socket(current_socket)
             )
 
     local_server.newConnection.connect(receive_connections)

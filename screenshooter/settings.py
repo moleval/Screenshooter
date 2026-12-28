@@ -12,6 +12,8 @@ import sys
 import configparser
 import math
 
+from .constants import clamp_annotation_scale
+
 # Импортируем Dispatch, чтобы сразу увидеть ошибку, если pywin32 нет
 try:
     from win32com.client import Dispatch
@@ -67,62 +69,79 @@ class AppSettings:
     # --------------------------------------------------------------
     # Загрузка / сохранение
     # --------------------------------------------------------------
+    def _get_bool(self, section, option, fallback):
+        """Читает bool из INI, не падая на повреждённом значении."""
+        try:
+            return self.config.getboolean(section, option, fallback=fallback)
+        except (ValueError, configparser.Error):
+            return fallback
+
+    def _get_annotation_scale(self):
+        raw = self.config.get('Annotations', 'scale', fallback='1.0')
+        return clamp_annotation_scale(str(raw).replace(',', '.'), 1.0)
+
+    def _get_enhancer_scale(self):
+        raw = self.config.get('Enhancer', 'scale', fallback='auto')
+        value = str(raw).strip()
+        if value.lower() == 'auto':
+            return 'auto'
+        try:
+            scale = float(value.replace(',', '.'))
+        except (TypeError, ValueError):
+            return 'auto'
+        if not math.isfinite(scale) or scale <= 0:
+            return 'auto'
+        return scale
+
     def load(self):
         """Загружает настройки из ini-файла."""
         if not os.path.exists(self.config_path):
             # Создаём файл с шапкой, если его нет
             self._create_default_config()
 
-        self.config.read(self.config_path, encoding='utf-8')
+        self.config = configparser.ConfigParser()
+        try:
+            self.config.read(self.config_path, encoding='utf-8')
+        except (configparser.Error, OSError, UnicodeDecodeError):
+            # Повреждённый INI не должен ронять запуск приложения.
+            self.config = configparser.ConfigParser()
 
-        # Читаем настройки с значениями по умолчанию
+        # Читаем настройки с безопасными значениями по умолчанию
         self.save_directory = self.config.get(
             'General', 'save_directory',
-            fallback='D:/YandexDisk/Скриншоты'
-        )
-        self.theme = self.config.get('Theme', 'theme', fallback='system')
-
-        try:
-            annotation_scale = float(self.config.get('Annotations', 'scale', fallback='1.0').replace(',', '.'))
-            self.annotation_scale = annotation_scale if math.isfinite(annotation_scale) and annotation_scale > 0 else 1.0
-        except (TypeError, ValueError):
-            self.annotation_scale = 1.0
+            fallback='D:/YandexDisk/Скриншоты',
+        ).strip()
+        theme = self.config.get('Theme', 'theme', fallback='system').strip().lower()
+        self.theme = theme if theme in ('system', 'light', 'dark') else 'system'
+        self.annotation_scale = self._get_annotation_scale()
 
         # Намерения пользователя хранятся отдельно от фактической регистрации.
-        self.classic_menu_enabled = self.config.getboolean(
-            'Integration', 'classic_menu_enabled', fallback=False
+        self.classic_menu_enabled = self._get_bool(
+            'Integration', 'classic_menu_enabled', False
         )
-        self.modern_menu_enabled = self.config.getboolean(
-            'Integration', 'modern_menu_enabled', fallback=False
+        self.modern_menu_enabled = self._get_bool(
+            'Integration', 'modern_menu_enabled', False
         )
 
         # Настройки адаптивного улучшайзера.
-        self.enhancer_enabled = self.config.getboolean(
-            'Enhancer', 'enabled', fallback=True
-        )
-        scale_raw = self.config.get('Enhancer', 'scale', fallback='auto')
-        self.enhancer_scale = 'auto' if scale_raw == 'auto' else float(scale_raw)
-        self.enhancer_text = self.config.getboolean(
-            'Enhancer', 'text', fallback=True
-        )
-        self.enhancer_lines = self.config.getboolean(
-            'Enhancer', 'lines', fallback=True
-        )
-        self.enhancer_ui = self.config.getboolean(
-            'Enhancer', 'ui', fallback=True
-        )
-        self.enhancer_geometry = self.config.getboolean(
-            'Enhancer', 'geometry', fallback=True
-        )
-        self.enhancer_color_mode = self.config.get(
+        self.enhancer_enabled = self._get_bool('Enhancer', 'enabled', True)
+        self.enhancer_scale = self._get_enhancer_scale()
+        self.enhancer_text = self._get_bool('Enhancer', 'text', True)
+        self.enhancer_lines = self._get_bool('Enhancer', 'lines', True)
+        self.enhancer_ui = self._get_bool('Enhancer', 'ui', True)
+        self.enhancer_geometry = self._get_bool('Enhancer', 'geometry', True)
+        color_mode = self.config.get(
             'Enhancer', 'color_mode', fallback='auto'
-        )
+        ).strip().lower()
         # До введения монохромного режима использовалось значение
         # "invert". Мигрируем его в новое каноническое значение,
         # чтобы отображаемая в настройках схема совпадала с реально
         # применяемой обработкой.
-        if self.enhancer_color_mode == 'invert':
-            self.enhancer_color_mode = 'monochrome'
+        if color_mode == 'invert':
+            color_mode = 'monochrome'
+        if color_mode not in ('auto', 'original', 'monochrome'):
+            color_mode = 'auto'
+        self.enhancer_color_mode = color_mode
 
         # Автозагрузка определяется наличием ярлыка
         self.autostart = self.is_autostart_enabled()

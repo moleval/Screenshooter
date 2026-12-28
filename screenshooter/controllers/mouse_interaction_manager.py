@@ -108,17 +108,68 @@ class MouseInteractionManager:
             if self.image_editor.handle_mouse_press(event):
                 return True
 
-        if self._annotation_resize_press(event):
-            return True
+        snap_controller = getattr(self.view, "annotation_snap_controller", None)
+        drawing_sp = None
+        drawing_snap_consumed = False
+        event_button = (
+            event.button()
+            if hasattr(event, "button")
+            else None
+        )
+        if (
+            self.view.current_tool in ('rect', 'ellipse', 'arrow', 'line')
+            and snap_controller is not None
+            and event_button == Qt.LeftButton
+        ):
+            raw_sp = self.view.mapToScene(event.pos())
+            snap_controller.begin()
+            drawing_sp = snap_controller.snap_point(raw_sp)
+            if snap_controller.active_target is not None:
+                drawing_snap_consumed = True
 
-        if self.manipulation_controller.handle_mouse_press(event):
-            return True
+        text_sp = None
+        text_snap_consumed = False
+        if (
+            self.view.current_tool == 'text'
+            and snap_controller is not None
+            and event_button == Qt.LeftButton
+        ):
+            raw_sp = self.view.mapToScene(event.pos())
+            hit = self.view.scene().itemAt(raw_sp, self.view.transform())
+            hit_li = self.view._item_for_manipulation(hit) if hit else None
+            active_text = getattr(self.view, "active_text_item", None)
+            editing_text = (
+                active_text is not None
+                and getattr(active_text, "_editable", False)
+            )
+            if not isinstance(hit_li, TextItem) and not editing_text:
+                snap_controller.begin()
+                text_sp = snap_controller.snap_point(raw_sp)
+                if snap_controller.active_target is not None:
+                    text_snap_consumed = True
+                if not text_snap_consumed:
+                    snap_controller.clear()
+
+        if not drawing_snap_consumed and not text_snap_consumed:
+            if self._annotation_resize_press(event):
+                if snap_controller is not None:
+                    snap_controller.clear()
+                return True
+
+            if self.manipulation_controller.handle_mouse_press(event):
+                if snap_controller is not None:
+                    snap_controller.clear()
+                return True
 
         # Text tool
         if self.view.current_tool == 'text':
-            sp = self.view.mapToScene(event.pos())
-            item = self.view.scene().itemAt(sp, self.view.transform())
-            li = self.view._item_for_manipulation(item) if item else None
+            sp = text_sp if text_sp is not None else self.view.mapToScene(event.pos())
+            if text_snap_consumed:
+                item = None
+                li = None
+            else:
+                item = self.view.scene().itemAt(sp, self.view.transform())
+                li = self.view._item_for_manipulation(item) if item else None
 
             if isinstance(item, TextItem) and item._editable:
                 return False
@@ -131,14 +182,20 @@ class MouseInteractionManager:
             else:
                 if self.view.active_text_item and self.view.active_text_item._editable:
                     self.view._deactivate_active_text()
-                if li is None or self.view._is_background_item(li):
+                if text_snap_consumed or li is None or self.view._is_background_item(li):
                     if self.view._first_click_after_activation:
                         ti = TextItem(self.view, bg_color=self.view.current_text_bg)
                         ti.setDefaultTextColor(QColor("#F9D556"))
                         font = QFont()
-                        font.setPointSize(self.view.text_size * 4)
+                        font.setPointSize(self.view.scaled_text_point_size())
                         ti.setFont(font)
-                        ti.setPos(sp)
+                        placement = sp
+                        if not text_snap_consumed and snap_controller is not None:
+                            snap_controller.begin()
+                            placement = snap_controller.snap_point(sp)
+                        if snap_controller is not None:
+                            snap_controller.clear()
+                        ti.setPos(placement)
                         self.view.scene().addItem(ti)
                         self.view.active_text_item = ti
                         ti.setSelected(True)
@@ -146,17 +203,23 @@ class MouseInteractionManager:
                         self.view._first_click_after_activation = False
                         self.view.history.push(AddItemCommand(self.view.scene(), ti))
                         return True
+                if snap_controller is not None:
+                    snap_controller.clear()
                 return False
 
         # Drawing tools
         if self.view.current_tool in ('rect', 'ellipse', 'arrow', 'line'):
-            sp = self.view.mapToScene(event.pos())
-            existing = self.view._interactive_item_at(sp)
-            if existing is not None and not self.view._is_background_item(existing):
-                return self.manipulation_controller.handle_mouse_press(event)
+            sp = (
+                drawing_sp
+                if drawing_sp is not None
+                else self.view.mapToScene(event.pos())
+            )
+            if not drawing_snap_consumed:
+                existing = self.view._interactive_item_at(sp)
+                if existing is not None and not self.view._is_background_item(existing):
+                    return self.manipulation_controller.handle_mouse_press(event)
 
             if self.view._tool is not None:
-                sp = self.view.mapToScene(event.pos())
                 self.view.start_point = sp
                 self.view.temp_item = self.view._tool.start_draw(sp)
                 if self.view.temp_item:
@@ -190,6 +253,11 @@ class MouseInteractionManager:
                 self.view.current_tool not in ('text',)):
             # Обновление курсора теперь выполняется в EditorView после менеджера
             sp = self.view.mapToScene(event.pos())
+            snap_controller = getattr(
+                self.view, "annotation_snap_controller", None)
+            if snap_controller is not None:
+                snap_controller.ensure_prepared()
+                sp = snap_controller.snap_point(sp)
             self.view._tool.update_draw(self.view.temp_item, sp, event.modifiers())
             return True
 
@@ -220,6 +288,14 @@ class MouseInteractionManager:
         # Drawing tools
         if (self.view.temp_item and event.button() == Qt.LeftButton and
                 self.view._tool is not None and self.view.current_tool not in ('text',)):
+            snap_controller = getattr(
+                self.view, "annotation_snap_controller", None)
+            if snap_controller is not None:
+                snap_controller.ensure_prepared()
+                snapped_sp = snap_controller.snap_point(
+                    self.view.mapToScene(event.pos()))
+                self.view._tool.update_draw(
+                    self.view.temp_item, snapped_sp, event.modifiers())
             if self.view._tool.finish_draw(self.view.temp_item):
                 self.view.scene().clearSelection()
                 self.view.temp_item.setSelected(True)
@@ -233,6 +309,8 @@ class MouseInteractionManager:
                 self.view.scene().removeItem(self.view.temp_item)
             self.view.temp_item = None
             self.view.start_point = None
+            if snap_controller is not None:
+                snap_controller.clear()
             return True
 
         return False
@@ -250,6 +328,10 @@ class MouseInteractionManager:
                 self.view.scene().removeItem(self.view.temp_item)
             self.view.temp_item = None
             self.view.start_point = None
+            snap_controller = getattr(
+                self.view, "annotation_snap_controller", None)
+            if snap_controller is not None:
+                snap_controller.clear()
             return True
 
         # 2. Отмена режима обрезки

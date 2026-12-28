@@ -116,3 +116,36 @@ def test_monochrome_capture_is_limited_to_autocad(qapp, monkeypatch):
     assert calls["count"] == 1
 
     app.close()
+
+
+def test_open_image_path_does_not_apply_capture_enhancer(qapp, monkeypatch, tmp_path):
+    import screenshooter.app as app_module
+    from PyQt5.QtGui import QImage
+
+    calls = {"count": 0}
+
+    def fake_enhance(image, options):
+        calls["count"] += 1
+        result = image.convertToFormat(QImage.Format_ARGB32)
+        result.invertPixels()
+        return result
+
+    monkeypatch.setattr(app_module, "enhance_image", fake_enhance)
+
+    app = ScreenshotApp()
+    app.settings.enhancer_enabled = True
+    app.settings.enhancer_scale = 2.0
+    app.settings.enhancer_color_mode = "monochrome"
+
+    source = QPixmap(20, 10)
+    source.fill(QColor("black"))
+    path = tmp_path / "opened.png"
+    assert source.save(str(path))
+
+    assert app.open_image_path(str(path)) is True
+    assert calls["count"] == 0
+    assert app._background_enhanced is False
+    shown = app.view.background_item.pixmap().toImage()
+    assert (shown.width(), shown.height()) == (20, 10)
+    assert QColor(shown.pixel(0, 0)) == QColor("black")
+    app.close()

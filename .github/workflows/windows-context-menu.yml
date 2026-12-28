@@ -148,7 +148,11 @@ jobs:
           try {
             & $installer -MsixPath $msix -PayloadDirectory $payload -ApplicationRoot 'D:\Screenshooter-Alternate' -WhatIf
           } catch {
-            Write-Host "[$(Get-Date -Format o)] Alternate root correctly rejected: $($_.Exception.Message)"
+            $rejectionMessage = $_.Exception.Message
+            if ($rejectionMessage -notmatch 'ExternalLocation is fixed') {
+              throw "Alternate root was rejected for an unexpected reason: $rejectionMessage"
+            }
+            Write-Host "[$(Get-Date -Format o)] Alternate root correctly rejected: $rejectionMessage"
             $alternateRootRejected = $true
           }
           if (-not $alternateRootRejected) { throw 'Installer unexpectedly accepted an alternate ExternalLocation.' }

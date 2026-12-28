@@ -13,9 +13,11 @@ from .crop_cursor_factory import CropCursorFactory
 from .crop_overlay_controller import CropOverlayController
 from .status_bar_manager import StatusBarManager
 from .annotation_resize_controller import AnnotationResizeController
+from .annotation_snap_controller import AnnotationSnapController
 
 __all__ = ['ClipboardController', 'ManipulationController',
            'KeyboardManager', 'FloatingWidgetManager',
            'PastedImageController', 'BlurController',
            'CropCursorFactory', 'CropOverlayController',
-           'StatusBarManager', 'AnnotationResizeController']
+           'StatusBarManager', 'AnnotationResizeController',
+           'AnnotationSnapController']

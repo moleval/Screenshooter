@@ -3,8 +3,9 @@
 import json
 import os
 import subprocess
+import threading
 
-from PyQt5.QtCore import QTimer
+from PyQt5.QtCore import QObject, QTimer, pyqtSignal
 from PyQt5.QtWidgets import QMessageBox
 
 from .context_menu import (
@@ -92,9 +93,15 @@ catch {
 }
 """
     try:
+        creationflags = (
+            getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+            if os.name == "nt"
+            else 0
+        )
         result = subprocess.run(
             ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
             capture_output=True, text=True, timeout=15, check=False,
+            creationflags=creationflags,
         )
     except (OSError, subprocess.TimeoutExpired) as error:
         return {"status": STATUS_UNAVAILABLE, "issues": [str(error)]}
@@ -117,12 +124,28 @@ catch {
     return report
 
 
+class _ModernAuditDispatcher(QObject):
+    """Delivers background worker results back to the GUI thread."""
+
+    completed = pyqtSignal(object)
+
+    def __init__(self, callback):
+        super().__init__()
+        self._callback = callback
+        self.completed.connect(self._deliver)
+
+    def _deliver(self, report):
+        self._callback(report)
+
+
 class IntegrationStartupAudit:
     """Runs once after UI initialization; never repairs without explicit consent."""
 
     def __init__(self, settings, parent=None):
         self.settings = settings
         self.parent = parent
+        self._modern_dispatcher = None
+        self._modern_thread = None
 
     def schedule(self):
         QTimer.singleShot(0, self.run)
@@ -164,7 +187,31 @@ class IntegrationStartupAudit:
         QMessageBox.information(self.parent, "Контекстное меню", "Классическая интеграция восстановлена.")
 
     def _audit_modern(self):
-        report = get_modern_menu_status()
+        if self._modern_thread is not None and self._modern_thread.is_alive():
+            return
+        if self._modern_dispatcher is None:
+            self._modern_dispatcher = _ModernAuditDispatcher(self._handle_modern_report)
+        dispatcher = self._modern_dispatcher
+
+        def run_audit():
+            try:
+                report = get_modern_menu_status()
+            except Exception as error:  # pragma: no cover - defensive worker guard
+                report = {"status": STATUS_UNAVAILABLE, "issues": [str(error)]}
+            try:
+                dispatcher.completed.emit(report)
+            except RuntimeError:
+                # Audit object was destroyed while the app was shutting down.
+                pass
+
+        self._modern_thread = threading.Thread(
+            target=run_audit,
+            name="ScreenshooterModernMenuAudit",
+            daemon=True,
+        )
+        self._modern_thread.start()
+
+    def _handle_modern_report(self, report):
         if report["status"] == STATUS_INSTALLED:
             return
         if report["status"] == STATUS_UNAVAILABLE:

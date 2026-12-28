@@ -204,12 +204,8 @@ class TrayManager(QObject):
 
         selected_theme = settings.theme
         if selected_theme != previous_theme:
-            if target is not None:
-                target.apply_theme(selected_theme)
-            else:
-                theme_manager.set_theme(selected_theme)
-                theme_manager.apply(QApplication.instance())
-                self._apply_theme_to_all_windows()
+            self._apply_theme_to_all_windows(
+                selected_theme, status_window=target)
 
         self._last_system_theme = theme_manager.detect_system_theme()
         self.update_windows_menu()
@@ -258,16 +254,9 @@ class TrayManager(QObject):
 
     def _on_theme_selected(self, theme_key: str):
         target = self._current_window()
-
-        if target is not None:
-            target.apply_theme(theme_key)
-            self.settings.set_theme(theme_key)
-        else:
-            self.settings.set_theme(theme_key)
-            theme_manager.set_theme(theme_key)
-            theme_manager.apply(QApplication.instance())
-
-        self._apply_theme_to_all_windows()
+        settings = target.settings if target is not None else self.settings
+        settings.set_theme(theme_key)
+        self._apply_theme_to_all_windows(theme_key, status_window=target)
         self._last_system_theme = theme_manager.detect_system_theme()
         self._update_theme_checks(theme_key)
 
@@ -280,17 +269,26 @@ class TrayManager(QObject):
                 2000,
             )
 
-    def _apply_theme_to_all_windows(self):
-        """Применяет текущую тему ко всем открытым редакторам."""
+    def _apply_theme_to_all_windows(self, theme_key=None, status_window=None):
+        """Применяет тему ко всем открытым редакторам (иконки, цвета, статус)."""
         app = QApplication.instance()
         if app is None:
             return
+        theme_key = theme_key or self.settings.theme
+        theme_manager.set_theme(theme_key)
         theme_manager.apply(app)
         for window in list(self.window_manager.windows if self.window_manager else []):
             try:
-                window.view.update_theme_colors()
-                window.view.image_editor.status_bar_manager.reset_to_normal()
-                window._update_window_minimum_width()
+                if hasattr(window, 'apply_theme'):
+                    window.apply_theme(
+                        theme_key,
+                        persist=False,
+                        show_status=(window is status_window),
+                    )
+                else:
+                    window.view.update_theme_colors()
+                    window.view.image_editor.status_bar_manager.reset_to_normal()
+                    window._update_window_minimum_width()
             except (RuntimeError, AttributeError):
                 continue
 
@@ -309,8 +307,7 @@ class TrayManager(QObject):
             return
 
         self._last_system_theme = system_theme
-        theme_manager.set_theme("system")
-        self._apply_theme_to_all_windows()
+        self._apply_theme_to_all_windows("system")
 
     def _update_theme_checks(self, selected_key: str):
         for key, action in self.theme_actions.items():

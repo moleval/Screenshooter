@@ -5,6 +5,7 @@ import math
 
 from PyQt5.QtCore import Qt
 from PyQt5.QtWidgets import (
+    QApplication,
     QCheckBox,
     QComboBox,
     QDialog,
@@ -15,9 +16,12 @@ from PyQt5.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QMessageBox,
     QPushButton,
     QVBoxLayout,
 )
+
+from .constants import MAX_ANNOTATION_SCALE
 
 
 class SettingsDialog(QDialog):
@@ -193,54 +197,94 @@ class SettingsDialog(QDialog):
         if directory:
             self.save_directory_edit.setText(directory)
 
+    def _apply_annotation_scale(self, scale):
+        """Применяет масштаб аннотаций ко всем открытым редакторам."""
+        parent_view = getattr(self.parent(), 'view', None)
+        if parent_view is not None:
+            parent_view.annotation_scale = scale
+        app = QApplication.instance()
+        if app is None:
+            return
+        from .app import ScreenshotApp
+        for widget in app.topLevelWidgets():
+            if isinstance(widget, ScreenshotApp):
+                widget.apply_annotation_scale(scale)
+
     def _accept(self):
         custom_text = self.annotation_scale_edit.text().strip()
         if custom_text:
             try:
                 annotation_scale = float(custom_text.replace(',', '.'))
-            except ValueError:
+            except (TypeError, ValueError):
                 annotation_scale = float('nan')
-            if not math.isfinite(annotation_scale) or annotation_scale <= 0:
-                from PyQt5.QtWidgets import QMessageBox
-                QMessageBox.warning(self, "Масштаб аннотаций", "Введите положительное конечное число, например 2,5.")
+            if (not math.isfinite(annotation_scale)
+                    or annotation_scale <= 0
+                    or annotation_scale > MAX_ANNOTATION_SCALE):
+                QMessageBox.warning(
+                    self,
+                    "Масштаб аннотаций",
+                    "Введите положительное конечное число не больше "
+                    f"{MAX_ANNOTATION_SCALE:g}, например 2,5.",
+                )
                 self.annotation_scale_edit.setFocus()
                 return
         else:
             chosen = self.annotation_scale_combo.currentData()
             annotation_scale = 1.0 if chosen == 'custom' else float(chosen)
-        theme = self.theme_combo.currentData()
-        self.settings.annotation_scale = annotation_scale
-        self.settings.theme = theme
-        self.settings.save_directory = self.save_directory_edit.text().strip()
-        self.settings.enhancer_enabled = self.enhancer_enabled_check.isChecked()
-        self.settings.enhancer_scale = self.enhancer_scale_combo.currentData()
-        self.settings.enhancer_text = self.enhancer_text_check.isChecked()
-        self.settings.enhancer_lines = self.enhancer_lines_check.isChecked()
-        self.settings.enhancer_ui = self.enhancer_ui_check.isChecked()
-        self.settings.enhancer_geometry = self.enhancer_geometry_check.isChecked()
-        self.settings.enhancer_color_mode = self.enhancer_color_combo.currentData()
-        self.settings.classic_menu_enabled = self.context_menu_check.isChecked()
-        self.settings.modern_menu_enabled = self.modern_menu_check.isChecked()
-        self.settings.save()
-        parent_view = getattr(self.parent(), 'view', None)
-        if parent_view is not None:
-            parent_view.annotation_scale = self.settings.annotation_scale
 
+        theme = self.theme_combo.currentData()
+        save_directory = self.save_directory_edit.text().strip()
+        enhancer_enabled = self.enhancer_enabled_check.isChecked()
+        enhancer_scale = self.enhancer_scale_combo.currentData()
+        enhancer_text = self.enhancer_text_check.isChecked()
+        enhancer_lines = self.enhancer_lines_check.isChecked()
+        enhancer_ui = self.enhancer_ui_check.isChecked()
+        enhancer_geometry = self.enhancer_geometry_check.isChecked()
+        enhancer_color_mode = self.enhancer_color_combo.currentData()
+        classic_enabled = self.context_menu_check.isChecked()
+        modern_enabled = self.modern_menu_check.isChecked()
+
+        old_classic_enabled = getattr(
+            self.settings, 'classic_menu_enabled', False)
         from .context_menu import set_context_menu_enabled
-        if not set_context_menu_enabled(self.settings.classic_menu_enabled):
-            from PyQt5.QtWidgets import QMessageBox
+        if not set_context_menu_enabled(classic_enabled):
             QMessageBox.warning(
                 self,
                 "Контекстное меню",
                 "Не удалось изменить пункт контекстного меню Windows. "
-                "Проверьте, что приложение запущено в Windows."
+                "Проверьте, что приложение запущено в Windows.",
             )
+            return
 
-        enabled = self.autostart_check.isChecked()
-        if enabled != self.settings.is_autostart_enabled():
-            if enabled:
-                self.settings.create_autostart_shortcut()
+        autostart_enabled = self.autostart_check.isChecked()
+        if autostart_enabled != self.settings.is_autostart_enabled():
+            if autostart_enabled:
+                autostart_ok = self.settings.create_autostart_shortcut()
             else:
-                self.settings.remove_autostart_shortcut()
+                autostart_ok = self.settings.remove_autostart_shortcut()
+            if not autostart_ok:
+                if old_classic_enabled != classic_enabled:
+                    set_context_menu_enabled(old_classic_enabled)
+                QMessageBox.warning(
+                    self,
+                    "Автозагрузка",
+                    "Не удалось изменить ярлык автозагрузки Windows. "
+                    "Проверьте права доступа и установку pywin32.",
+                )
+                return
 
+        self.settings.annotation_scale = annotation_scale
+        self.settings.theme = theme
+        self.settings.save_directory = save_directory
+        self.settings.enhancer_enabled = enhancer_enabled
+        self.settings.enhancer_scale = enhancer_scale
+        self.settings.enhancer_text = enhancer_text
+        self.settings.enhancer_lines = enhancer_lines
+        self.settings.enhancer_ui = enhancer_ui
+        self.settings.enhancer_geometry = enhancer_geometry
+        self.settings.enhancer_color_mode = enhancer_color_mode
+        self.settings.classic_menu_enabled = classic_enabled
+        self.settings.modern_menu_enabled = modern_enabled
+        self.settings.save()
+        self._apply_annotation_scale(annotation_scale)
         self.accept()

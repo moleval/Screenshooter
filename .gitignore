@@ -29,3 +29,8 @@ dist/
 # Windows installer build outputs
 windows_context_menu/output/
 windows_context_menu/package_assets/Assets/
+
+# Local user configuration and repository backups
+screenshooter.ini
+_backup-*/
+*.bundle

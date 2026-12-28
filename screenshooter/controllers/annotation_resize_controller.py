@@ -459,9 +459,13 @@ class AnnotationResizeController:
         if item is None:
             return False
 
+        snap_controller = getattr(
+            self.view, "annotation_snap_controller", None)
         if handle_id == 'rotate':
             if isinstance(item, TextItem) and item._editable:
                 return False
+            if snap_controller is not None:
+                snap_controller.clear_guides()
             local_rect = item.boundingRect().normalized()
             origin = local_rect.center()
             item.setTransformOriginPoint(origin)
@@ -478,6 +482,8 @@ class AnnotationResizeController:
             self.view._interaction_dragging = True
             return True
 
+        if snap_controller is not None:
+            snap_controller.begin(exclude=[item])
         self._handle_id = handle_id
         self._old_rect = None
         self._old_pos = QPointF(item.pos())
@@ -527,16 +533,36 @@ class AnnotationResizeController:
         self.view._interaction_dragging = True
         return True
 
+    def _snap_resize_point(self, cursor_scene, item, modifiers):
+        controller = getattr(
+            self.view, "annotation_snap_controller", None)
+        if controller is None:
+            return cursor_scene
+        if modifiers & Qt.ShiftModifier:
+            controller.clear_guides()
+            return cursor_scene
+        if not controller.prepared:
+            controller.begin(exclude=[item])
+        return controller.snap_point(cursor_scene)
+
     def handle_mouse_move(self, event) -> bool:
         if self._handle_id is None or self._item is None:
             return False
         if self._blocked_by_mode():
+            snap_controller = getattr(
+                self.view, "annotation_snap_controller", None)
+            if snap_controller is not None:
+                snap_controller.clear_guides()
             return True
 
         cursor_scene = self.view.mapToScene(event.pos())
         item = self._item
 
         if self._handle_id == 'rotate':
+            snap_controller = getattr(
+                self.view, "annotation_snap_controller", None)
+            if snap_controller is not None:
+                snap_controller.clear_guides()
             center = item.mapToScene(item.boundingRect().normalized().center())
             vector = cursor_scene - center
             if vector.manhattanLength() <= 1e-6:
@@ -550,6 +576,14 @@ class AnnotationResizeController:
             item.setRotation(self._rotation_start + delta)
             self.sync_handles()
             return True
+
+        modifiers = (
+            event.modifiers()
+            if hasattr(event, "modifiers")
+            else Qt.NoModifier
+        )
+        cursor_scene = self._snap_resize_point(
+            cursor_scene, item, modifiers)
 
         if isinstance(item, TextItem):
             self._resize_text(item, self._handle_id, cursor_scene)
@@ -721,6 +755,10 @@ class AnnotationResizeController:
         self._rotation_start_angle = None
         self._rotation_press_pos = None
         self.view._interaction_dragging = False
+        snap_controller = getattr(
+            self.view, "annotation_snap_controller", None)
+        if snap_controller is not None:
+            snap_controller.clear()
         self.sync_handles()
         self.view._update_floating_widgets_visibility()
         return True

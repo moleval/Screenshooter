@@ -137,6 +137,22 @@ class ChangePenCommand(QUndoCommand):
         self.item.setPen(self.old_pen)
 
 
+class ChangeHeadTypeCommand(QUndoCommand):
+    """Команда изменения типа наконечника стрелки."""
+
+    def __init__(self, item, old_head_type, new_head_type):
+        super().__init__("Изменить наконечник")
+        self.item = item
+        self.old_head_type = old_head_type
+        self.new_head_type = new_head_type
+
+    def redo(self):
+        self.item.set_head_type(self.new_head_type)
+
+    def undo(self):
+        self.item.set_head_type(self.old_head_type)
+
+
 class ChangeBrushCommand(QUndoCommand):
     """Команда изменения заливки объекта."""
 

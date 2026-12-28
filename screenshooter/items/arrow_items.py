@@ -13,35 +13,53 @@ from PyQt5.QtWidgets import QGraphicsItem, QGraphicsPathItem, QStyle
 from ..constants import HIT_AREA_PADDING
 
 
+ARROW_HEAD_ANGLE = math.radians(20.0)
+# Пропорции классического наконечника с зацепами (dart/swallowtail):
+# два загнутых назад острых крыла и глубокая V-образная выемка под стержень.
+# Все размеры кратны arrow_size, поэтому форма не меняется при любом масштабе.
+BARBED_BACK_FACTOR = 1.25
+BARBED_HALF_FACTOR = 0.80
+BARBED_NOTCH_FACTOR = 1.13
+BARBED_TRIM_FACTOR = 0.92
+
+
+def _barbed_notch_back(arrow_size):
+    return arrow_size * math.cos(ARROW_HEAD_ANGLE) * BARBED_NOTCH_FACTOR
+
+
+def _arrow_head_trim_back(arrow_size, head_type, triangle_trim_factor=0.65):
+    """Расстояние от острия до точки обрезки стержня внутри наконечника."""
+    if head_type == "barbed":
+        return _barbed_notch_back(arrow_size) * BARBED_TRIM_FACTOR
+    return arrow_size * math.cos(ARROW_HEAD_ANGLE) * triangle_trim_factor
+
+
 def _arrow_head_polygon(end, angle, arrow_size, head_type):
     """Возвращает контур наконечника в локальном направлении стрелки."""
-    ar = math.radians(20)
+    ar = ARROW_HEAD_ANGLE
     ux, uy = math.cos(angle), math.sin(angle)
     px, py = -uy, ux
     back = arrow_size * math.cos(ar)
     half = arrow_size * math.sin(ar)
     tip = end
+    if head_type == "barbed":
+        barb_back = back * BARBED_BACK_FACTOR
+        barb_half = half * BARBED_HALF_FACTOR
+        notch_back = back * BARBED_NOTCH_FACTOR
+        left_barb = (
+            end - QPointF(ux * barb_back, uy * barb_back)
+            + QPointF(px * barb_half, py * barb_half)
+        )
+        right_barb = (
+            end - QPointF(ux * barb_back, uy * barb_back)
+            - QPointF(px * barb_half, py * barb_half)
+        )
+        notch = end - QPointF(ux * notch_back, uy * notch_back)
+        return QPolygonF([left_barb, tip, right_barb, notch])
+
     left_shoulder = end - QPointF(ux * back, uy * back) + QPointF(px * half, py * half)
     right_shoulder = end - QPointF(ux * back, uy * back) - QPointF(px * half, py * half)
-    if head_type != "barbed":
-        return QPolygonF([left_shoulder, tip, right_shoulder])
-
-    # Острые зацепы направлены назад, к стержню стрелки, а не наружу.
-    # Вершина засечки находится дальше от острия, чем внутренняя выемка,
-    # при этом сохраняется достаточный боковой вынос для острого угла.
-    barb_back = back * 1.12
-    barb_half = half * 0.82
-    notch_back = back * 0.72
-    notch_half = half * 0.06
-    return QPolygonF([
-        tip,
-        left_shoulder,
-        end - QPointF(ux * barb_back, uy * barb_back) + QPointF(px * barb_half, py * barb_half),
-        end - QPointF(ux * notch_back, uy * notch_back) + QPointF(px * notch_half, py * notch_half),
-        end - QPointF(ux * notch_back, uy * notch_back) - QPointF(px * notch_half, py * notch_half),
-        end - QPointF(ux * barb_back, uy * barb_back) - QPointF(px * barb_half, py * barb_half),
-        right_shoulder,
-    ])
+    return QPolygonF([left_shoulder, tip, right_shoulder])
 
 
 def _arrow_shaft_width(width):
@@ -50,6 +68,17 @@ def _arrow_shaft_width(width):
     if width <= 5.0:
         return width
     return 5.0 + 5.0 * math.log(width / 5.0)
+
+
+def _arrow_head_size(pen_width, visual_scale):
+    """Единый размер наконечника для отрисовки, границ и hit-test."""
+    return 8.0 * max(0.01, float(visual_scale)) + float(pen_width) * 3.0
+
+
+def _dot_head_radius(pen_width, visual_scale):
+    """Единый радиус точечного наконечника."""
+    return max(3.0 * max(0.01, float(visual_scale)),
+               _arrow_head_size(pen_width, visual_scale) * 0.30)
 
 
 # ==================== ArrowItem ====================
@@ -81,6 +110,10 @@ class ArrowItem(QGraphicsItem):
         self._head_type = head_type
         self._update_geometry()
         self.update()
+
+    def head_type(self):
+        """Возвращает текущий тип наконечника."""
+        return self._head_type
 
     def set_line(self, start, end):
         self.prepareGeometryChange()
@@ -117,7 +150,7 @@ class ArrowItem(QGraphicsItem):
 
         pw = self._pen.widthF()
         shaft_width = _arrow_shaft_width(pw)
-        arrow_size = 8 * self._visual_scale + pw * 3
+        arrow_size = _arrow_head_size(pw, self._visual_scale)
         angle = math.atan2(dy, dx)
         ar = math.radians(20)
 
@@ -127,20 +160,23 @@ class ArrowItem(QGraphicsItem):
         self._p3 = end - QPointF(arrow_size * math.cos(angle + ar),
                                  arrow_size * math.sin(angle + ar))
         if self._head_type == 'dot':
-            radius = max(3.0 * self._visual_scale, arrow_size * .30)
+            radius = _dot_head_radius(pw, self._visual_scale)
             self._line_end = end - QPointF(math.cos(angle)*radius, math.sin(angle)*radius)
         else:
-            # У наконечника с зацепами стержень должен заканчиваться
-            # в центральной выемке, а не заходить за неё и заливать её.
-            head_back = arrow_size * math.cos(ar)
+            # У наконечника с зацепами стержень заканчивается в выемке,
+            # а не заходит за неё и не заливает её.
             if self._head_type == 'barbed':
-                head_back *= 0.72
+                head_back = _arrow_head_trim_back(arrow_size, 'barbed')
+            else:
+                head_back = arrow_size * math.cos(ar)
             t = (length - head_back) / length
             self._line_end = QPointF(start.x()+dx*t, start.y()+dy*t)
 
         shape = QPainterPath()
         self._head_path = QPainterPath()
-        if self._head_type == 'dot': self._head_path.addEllipse(end, max(3.0*self._visual_scale,arrow_size*.30), max(3.0*self._visual_scale,arrow_size*.30))
+        if self._head_type == 'dot':
+            radius = _dot_head_radius(pw, self._visual_scale)
+            self._head_path.addEllipse(end, radius, radius)
         elif self._head_type == 'triangle':
             self._head_path.moveTo(self._p2); self._head_path.lineTo(self._p1); self._head_path.lineTo(self._p3); self._head_path.closeSubpath()
         else:
@@ -160,6 +196,7 @@ class ArrowItem(QGraphicsItem):
         head_stroker.setWidth(shaft_width)
         head_stroker.setCapStyle(Qt.FlatCap)
         head_stroker.setJoinStyle(Qt.MiterJoin)
+        head_stroker.setMiterLimit(20.0)
         shape.addPath(head_stroker.createStroke(self._head_path))
         shape.addPath(self._head_path)
 
@@ -168,7 +205,7 @@ class ArrowItem(QGraphicsItem):
     def boundingRect(self):
         if not hasattr(self, '_shape_path'):
             return QRectF()
-        margin = self._pen.widthF() / 2 + 1
+        margin = _arrow_shaft_width(self._pen.widthF()) / 2 + 1
         return self._shape_path.boundingRect().adjusted(
             -margin, -margin, margin, margin)
 
@@ -205,10 +242,15 @@ class ArrowItem(QGraphicsItem):
         painter.setPen(hp)
         painter.setBrush(self._brush)
         if self._head_type == 'dot':
-            r=max(3.0*self._visual_scale,(8*self._visual_scale+self._pen.widthF()*3)*.30); painter.setPen(Qt.NoPen); painter.drawEllipse(self._end,r,r)
+            r = _dot_head_radius(self._pen.widthF(), self._visual_scale)
+            painter.setPen(Qt.NoPen); painter.drawEllipse(self._end, r, r)
         elif self._head_type == 'triangle': painter.drawPolygon(QPolygonF([self._p2,self._p1,self._p3]))
         else:
-            a=math.atan2(self._end.y()-self._start.y(),self._end.x()-self._start.x()); painter.drawPolygon(_arrow_head_polygon(self._end,a,8*self._visual_scale+self._pen.widthF()*3,self._head_type))
+            a=math.atan2(self._end.y()-self._start.y(),self._end.x()-self._start.x())
+            painter.drawPolygon(_arrow_head_polygon(
+                self._end, a,
+                _arrow_head_size(self._pen.widthF(), self._visual_scale),
+                self._head_type))
 
         # Рамка выделения
         if option.state & QStyle.State_Selected:
@@ -244,6 +286,10 @@ class CurvedArrowItem(QGraphicsPathItem):
         if head_type not in ('triangle','barbed','dot') or self._head_type == head_type: return
         self.prepareGeometryChange(); self._head_type=head_type; self.build_path(self._start,self._end,self._ctrl); self.update()
 
+    def head_type(self):
+        """Возвращает текущий тип наконечника."""
+        return self._head_type
+
     def set_curve(self, start, end, ctrl):
         self.prepareGeometryChange()
         self._start = start
@@ -251,42 +297,115 @@ class CurvedArrowItem(QGraphicsPathItem):
         self._ctrl = ctrl
         self.build_path(start, end, ctrl)
 
+    def _trim_parameter(self, back_offset):
+        """Возвращает t обрезки кривой или None для полной кривой."""
+        start, end, ctrl = self._start, self._end, self._ctrl
+        dx = end.x() - ctrl.x()
+        dy = end.y() - ctrl.y()
+        if math.hypot(dx, dy) < 1 or back_offset < 1:
+            return None
+        total_len = math.hypot(end.x() - start.x(), end.y() - start.y())
+        if back_offset >= total_len * 0.8:
+            return None
+        t_cut = self._find_t_for_distance(start, ctrl, end, back_offset)
+        if t_cut <= 0.05:
+            return None
+        return t_cut
+
+    def _curve_tangent_angle(self, t):
+        """Направление касательной квадратичной кривой в параметре t."""
+        start, end, ctrl = self._start, self._end, self._ctrl
+        tx = (2.0 * (1.0 - t) * (ctrl.x() - start.x())
+              + 2.0 * t * (end.x() - ctrl.x()))
+        ty = (2.0 * (1.0 - t) * (ctrl.y() - start.y())
+              + 2.0 * t * (end.y() - ctrl.y()))
+        if math.hypot(tx, ty) == 0:
+            tx = end.x() - ctrl.x()
+            ty = end.y() - ctrl.y()
+        if math.hypot(tx, ty) == 0:
+            return None
+        return math.atan2(ty, tx)
+
+    def _head_geometry(self):
+        """Возвращает (end, angle, arrow_size) в единой системе расчёта."""
+        end_point = self._end
+        asz = _arrow_head_size(self._pen.widthF(), self._visual_scale)
+        back_offset = _arrow_head_trim_back(
+            asz, self._head_type, self.TRIM_FACTOR)
+        t_cut = self._trim_parameter(back_offset)
+        if t_cut is None:
+            angle = self._curve_tangent_angle(1.0)
+        else:
+            # На больших масштабах участок кривой внутри наконечника
+            # заметно изгибается. Касательная в t_cut сильнее «заваливает»
+            # наконечник к стержню, а секущая от точки обрезки к острию —
+            # к концу кривой. Берём среднее направление, чтобы стержень
+            # входил в выемку без заметного перекоса на всех масштабах.
+            tangent_angle = self._curve_tangent_angle(t_cut)
+            cut_point = self._quad_bezier_point(
+                self._start, self._ctrl, self._end, t_cut)
+            dx = end_point.x() - cut_point.x()
+            dy = end_point.y() - cut_point.y()
+            if tangent_angle is None:
+                angle = None
+            elif math.hypot(dx, dy) == 0:
+                angle = tangent_angle
+            else:
+                secant_angle = math.atan2(dy, dx)
+                diff = math.atan2(
+                    math.sin(secant_angle - tangent_angle),
+                    math.cos(secant_angle - tangent_angle),
+                )
+                # На умеренном изгибе (×1–×5) достаточно половины
+                # поправки. При сильном изгибе внутри крупного
+                # наконечника (×10) доворачиваем почти до секущей,
+                # чтобы ориентация соответствовала ~19°.
+                correction = diff * 0.5
+                excess = abs(diff) - math.radians(5.0)
+                if excess > 0:
+                    correction += math.copysign(excess * 0.9, diff)
+                correction = max(-abs(diff), min(abs(diff), correction))
+                angle = tangent_angle + correction
+        if angle is None:
+            return None
+        return end_point, angle, asz
+
+    def _head_path(self):
+        """Строит контур наконечника для отрисовки и hit-test."""
+        geometry = self._head_geometry()
+        if geometry is None:
+            return QPainterPath()
+        end_point, angle, asz = geometry
+        ar = math.radians(20)
+        head = QPainterPath()
+        if self._head_type == 'dot':
+            radius = _dot_head_radius(self._pen.widthF(), self._visual_scale)
+            head.addEllipse(end_point, radius, radius)
+        elif self._head_type == 'triangle':
+            p2 = end_point - QPointF(asz * math.cos(angle - ar),
+                                     asz * math.sin(angle - ar))
+            p3 = end_point - QPointF(asz * math.cos(angle + ar),
+                                     asz * math.sin(angle + ar))
+            head.moveTo(p2); head.lineTo(end_point); head.lineTo(p3)
+            head.closeSubpath()
+        else:
+            head.addPolygon(_arrow_head_polygon(
+                end_point, angle, asz, self._head_type))
+            head.closeSubpath()
+        return head
+
     def build_path(self, start, end, ctrl):
         """Строит обрезанную кривую, заканчивающуюся внутри наконечника."""
         pw = self._pen.widthF()
-        asz = 8 * self._visual_scale + pw * 3
+        asz = _arrow_head_size(pw, self._visual_scale)
         ar = math.radians(20)
 
         # Расстояние от острия до точки обрезки вдоль касательной
-        trim_factor = 0.72 if self._head_type == 'barbed' else self.TRIM_FACTOR
-        back_offset = asz * math.cos(ar) * trim_factor
+        back_offset = _arrow_head_trim_back(
+            asz, self._head_type, self.TRIM_FACTOR)
 
-        # Касательная в конце кривой (от ctrl к end)
-        dx = end.x() - ctrl.x()
-        dy = end.y() - ctrl.y()
-        tangent_len = math.hypot(dx, dy)
-
-        if tangent_len < 1 or back_offset < 1:
-            # Вырожденный случай — рисуем полную кривую
-            path = QPainterPath()
-            path.moveTo(start)
-            path.quadTo(ctrl, end)
-            self.setPath(path)
-            return
-
-        # Проверяем, что кривая достаточно длинная для обрезки
-        total_len = math.hypot(end.x() - start.x(), end.y() - start.y())
-        if back_offset >= total_len * 0.8:
-            path = QPainterPath()
-            path.moveTo(start)
-            path.quadTo(ctrl, end)
-            self.setPath(path)
-            return
-
-        # Находим параметр t_cut бинарным поиском
-        t_cut = self._find_t_for_distance(start, ctrl, end, back_offset)
-
-        if t_cut <= 0.05:
+        t_cut = self._trim_parameter(back_offset)
+        if t_cut is None:
             path = QPainterPath()
             path.moveTo(start)
             path.quadTo(ctrl, end)
@@ -325,7 +444,7 @@ class CurvedArrowItem(QGraphicsPathItem):
             mid = (lo + hi) / 2.0
             point = self._quad_bezier_point(start, ctrl, end, mid)
             dist = math.hypot(point.x() - end.x(), point.y() - end.y())
-            if dist < target_distance:
+            if dist > target_distance:
                 lo = mid
             else:
                 hi = mid
@@ -342,9 +461,12 @@ class CurvedArrowItem(QGraphicsPathItem):
         return self._pen
 
     def paint(self, painter, option, widget):
+        pw = self._pen.widthF()
+        shaft_width = _arrow_shaft_width(pw)
+
         # Кривая — рисуем напрямую с RoundCap (как у прямой стрелки)
         lp = QPen(self._pen)
-        lp.setWidthF(_arrow_shaft_width(self._pen.widthF()))
+        lp.setWidthF(shaft_width)
         lp.setCapStyle(Qt.RoundCap)
         lp.setJoinStyle(Qt.RoundJoin)
         painter.setPen(lp)
@@ -352,37 +474,35 @@ class CurvedArrowItem(QGraphicsPathItem):
         painter.drawPath(self.path())
 
         # Наконечник — рисуется по оригинальным _end и _ctrl
-        end_point = self._end
-        dx = end_point.x() - self._ctrl.x()
-        dy = end_point.y() - self._ctrl.y()
-        length = math.hypot(dx, dy)
-        if length == 0:
-            return
+        geometry = self._head_geometry()
+        if geometry is not None:
+            end_point, angle, asz = geometry
+            ar = math.radians(20)
+            p1 = end_point
+            p2 = end_point - QPointF(asz * math.cos(angle - ar),
+                                     asz * math.sin(angle - ar))
+            p3 = end_point - QPointF(asz * math.cos(angle + ar),
+                                     asz * math.sin(angle + ar))
 
-        angle = math.atan2(dy, dx)
-        pw = self._pen.widthF()
-        asz = max(8, 8 + pw * 3)
-        ar = math.radians(20)
-
-        p1 = end_point
-        p2 = end_point - QPointF(asz * math.cos(angle - ar),
-                                 asz * math.sin(angle - ar))
-        p3 = end_point - QPointF(asz * math.cos(angle + ar),
-                                 asz * math.sin(angle + ar))
-
-        hp = QPen(self._pen)
-        hp.setWidthF(_arrow_shaft_width(self._pen.widthF()))
-        hp.setCapStyle(Qt.FlatCap)
-        hp.setJoinStyle(Qt.MiterJoin)
-        # У острых засечек стандартного miter limit Qt недостаточно:
-        # соединение обводки срезает вершины. Увеличиваем лимит, чтобы
-        # сохранять острые концы даже при толстой линии.
-        hp.setMiterLimit(10.0)
-        painter.setPen(hp)
-        painter.setBrush(QColor(self._pen.color()))
-        if self._head_type == 'dot': painter.setPen(Qt.NoPen); painter.drawEllipse(end_point,max(3.0*self._visual_scale,asz*.30),max(3.0*self._visual_scale,asz*.30))
-        elif self._head_type == 'triangle': painter.drawPolygon(QPolygonF([p2,p1,p3]))
-        else: painter.drawPolygon(_arrow_head_polygon(end_point,angle,asz,self._head_type))
+            hp = QPen(self._pen)
+            hp.setWidthF(shaft_width)
+            hp.setCapStyle(Qt.FlatCap)
+            hp.setJoinStyle(Qt.MiterJoin)
+            # У острых засечек стандартного miter limit Qt недостаточно:
+            # соединение обводки срезает вершины. Увеличиваем лимит, чтобы
+            # сохранять острые концы даже при толстой линии.
+            hp.setMiterLimit(20.0)
+            painter.setPen(hp)
+            painter.setBrush(QColor(self._pen.color()))
+            if self._head_type == 'dot':
+                radius = _dot_head_radius(pw, self._visual_scale)
+                painter.setPen(Qt.NoPen)
+                painter.drawEllipse(end_point, radius, radius)
+            elif self._head_type == 'triangle':
+                painter.drawPolygon(QPolygonF([p2, p1, p3]))
+            else:
+                painter.drawPolygon(_arrow_head_polygon(
+                    end_point, angle, asz, self._head_type))
 
         # Рамка выделения
         if option.state & QStyle.State_Selected:
@@ -393,8 +513,9 @@ class CurvedArrowItem(QGraphicsPathItem):
 
     def boundingRect(self):
         pw = self._pen.widthF()
-        arrow_size = max(8, 8 + pw * 3)
-        margin = arrow_size * 2 + pw / 2 + 5
+        arrow_size = _arrow_head_size(pw, self._visual_scale)
+        shaft_width = _arrow_shaft_width(pw)
+        margin = arrow_size * 1.25 + shaft_width / 2.0 + 2.0
         return self.path().boundingRect().adjusted(-margin, -margin, margin, margin)
 
     def shape(self):
@@ -402,25 +523,14 @@ class CurvedArrowItem(QGraphicsPathItem):
         stroker.setWidth(HIT_AREA_PADDING * 2)
         path = stroker.createStroke(self.path())
         # Добавляем область наконечника для корректного клика
-        end_point = self._end
-        dx = end_point.x() - self._ctrl.x()
-        dy = end_point.y() - self._ctrl.y()
-        length = math.hypot(dx, dy)
-        if length > 0:
-            angle = math.atan2(dy, dx)
-            pw = self._pen.widthF()
-            asz = max(8, 8 + pw * 3)
-            ar = math.radians(20)
-            p1 = end_point
-            p2 = end_point - QPointF(asz * math.cos(angle - ar),
-                                     asz * math.sin(angle - ar))
-            p3 = end_point - QPointF(asz * math.cos(angle + ar),
-                                     asz * math.sin(angle + ar))
-            head = QPainterPath()
-            if self._head_type == 'dot': head.addEllipse(end_point,max(3.0*self._visual_scale,asz*.30),max(3.0*self._visual_scale,asz*.30))
-            elif self._head_type == 'triangle':
-                head.moveTo(p2); head.lineTo(p1); head.lineTo(p3); head.closeSubpath()
-            else: head.addPolygon(_arrow_head_polygon(end_point,angle,asz,self._head_type)); head.closeSubpath()
+        head = self._head_path()
+        if not head.isEmpty():
+            head_stroker = QPainterPathStroker()
+            head_stroker.setWidth(_arrow_shaft_width(self._pen.widthF()))
+            head_stroker.setCapStyle(Qt.FlatCap)
+            head_stroker.setJoinStyle(Qt.MiterJoin)
+            head_stroker.setMiterLimit(20.0)
+            path.addPath(head_stroker.createStroke(head))
             path.addPath(head)
         return path
 

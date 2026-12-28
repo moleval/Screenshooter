@@ -16,6 +16,12 @@ MENU_LABEL = "Screenshooter"
 EXPECTED_EXECUTABLE = r"D:\Screenshooter\Screenshooter.exe"
 EXPECTED_COMMAND = f'"{EXPECTED_EXECUTABLE}" "%1"'
 EXPECTED_ICON = f'"{EXPECTED_EXECUTABLE}",0'
+# Старая регистрация из запуска main.py через python.exe (до перехода
+# на фиксированный EXE). Такие значения принадлежат Screenshooter и
+# могут быть заменены/удалены при сохранении настроек.
+_EXPECTED_ROOT = ntpath.dirname(EXPECTED_EXECUTABLE)
+LEGACY_ICON_PATH = ntpath.join(_EXPECTED_ROOT, "screenshooter", "resources", "icon.ico")
+LEGACY_MAIN_SCRIPT = ntpath.join(_EXPECTED_ROOT, "main.py")
 
 STATUS_NOT_INSTALLED = "NOT_INSTALLED"
 STATUS_INSTALLED = "INSTALLED"
@@ -114,7 +120,7 @@ def get_classic_menu_status(executable_path=EXPECTED_EXECUTABLE):
             return report
 
         if details["registered"]:
-            if details["label"] != MENU_LABEL:
+            if details["label"] is not None and details["label"] != MENU_LABEL:
                 details["issues"].append("Название пункта меню некорректно.")
             if not details["executable_exists"]:
                 details["issues"].append("Исполняемый файл Screenshooter.exe не найден.")
@@ -147,13 +153,43 @@ def is_context_menu_enabled():
     return get_classic_menu_status()["status"] == STATUS_INSTALLED
 
 
-def _delete_value_if_owned(key, name, expected):
+def _strip_icon_index(value):
+    text = str(value).strip()
+    if text.casefold().endswith(",0"):
+        text = text[:-2]
+    return text.strip().strip('"')
+
+
+def _is_legacy_icon(value):
+    return (
+        _normalize_windows_path(_strip_icon_index(value))
+        == _normalize_windows_path(LEGACY_ICON_PATH)
+    )
+
+
+def _is_legacy_command(value):
+    text = str(value).strip().replace('"', "").replace("/", "\\").casefold()
+    main_script = LEGACY_MAIN_SCRIPT.replace("/", "\\").casefold()
+    return main_script in text and "python" in text
+
+
+def _value_is_owned(key_path, value_name, current, expected):
+    if current == expected:
+        return True
+    if value_name == "Icon":
+        return _is_legacy_icon(current)
+    if value_name == "" and str(key_path).casefold().endswith(r"\command"):
+        return _is_legacy_command(current)
+    return False
+
+
+def _delete_value_if_owned(key, name, expected, key_path=""):
     """Delete a value only when it still contains the exact value we own."""
     try:
         current = winreg.QueryValueEx(key, name)[0]
     except FileNotFoundError:
         return
-    if current == expected:
+    if _value_is_owned(key_path, name, current, expected):
         winreg.DeleteValue(key, name)
 
 
@@ -164,7 +200,7 @@ def _registration_has_conflict(key_path, value_name, expected):
             current = winreg.QueryValueEx(key, value_name)[0]
     except FileNotFoundError:
         return False
-    return current != expected
+    return not _value_is_owned(key_path, value_name, current, expected)
 
 
 def set_context_menu_enabled(enabled):
@@ -212,28 +248,34 @@ def set_context_menu_enabled(enabled):
                         key, "", 0, winreg.REG_SZ, EXPECTED_COMMAND
                     )
         else:
+            query_and_set = winreg.KEY_SET_VALUE | winreg.KEY_QUERY_VALUE
             for extension in EXTENSIONS:
                 key_path = _registry_key_path(extension)
+                command_path = key_path + r"\command"
                 try:
                     with winreg.OpenKey(
                         winreg.HKEY_CURRENT_USER,
                         key_path,
                         0,
-                        winreg.KEY_SET_VALUE,
+                        query_and_set,
                     ) as key:
-                        _delete_value_if_owned(key, "", MENU_LABEL)
-                        _delete_value_if_owned(key, "Icon", EXPECTED_ICON)
+                        _delete_value_if_owned(
+                            key, "", MENU_LABEL, key_path=key_path)
+                        _delete_value_if_owned(
+                            key, "Icon", EXPECTED_ICON, key_path=key_path)
                 except FileNotFoundError:
                     pass
 
                 try:
                     with winreg.OpenKey(
                         winreg.HKEY_CURRENT_USER,
-                        key_path + r"\command",
+                        command_path,
                         0,
-                        winreg.KEY_SET_VALUE,
+                        query_and_set,
                     ) as key:
-                        _delete_value_if_owned(key, "", EXPECTED_COMMAND)
+                        _delete_value_if_owned(
+                            key, "", EXPECTED_COMMAND,
+                            key_path=command_path)
                 except FileNotFoundError:
                     pass
         return True

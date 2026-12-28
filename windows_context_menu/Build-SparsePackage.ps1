@@ -15,9 +15,21 @@ if (-not (Test-Path -LiteralPath $applicationExe -PathType Leaf)) {
 
 $cmake = Get-Command cmake -ErrorAction Stop
 $sdkBin = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Windows Kits\10\bin'
-$makeAppx = Get-ChildItem $sdkBin -Filter MakeAppx.exe -Recurse -ErrorAction SilentlyContinue |
-    Where-Object { $_.FullName -match '\\x64\\MakeAppx\.exe$' } |
-    Sort-Object FullName -Descending | Select-Object -First 1
+$sdkVersionDirectories = @(
+    Get-ChildItem -LiteralPath $sdkBin -Directory -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -match '^\d+(\.\d+){2,3}$' } |
+        Sort-Object { [version]$_.Name } -Descending
+)
+$makeAppx = $null
+$sdkVersionDirectory = $null
+foreach ($directory in $sdkVersionDirectories) {
+    $candidate = Join-Path $directory.FullName 'x64\MakeAppx.exe'
+    if (Test-Path -LiteralPath $candidate -PathType Leaf) {
+        $makeAppx = Get-Item -LiteralPath $candidate
+        $sdkVersionDirectory = $directory
+        break
+    }
+}
 if (-not $makeAppx) { throw 'MakeAppx.exe not found. Install Windows 10/11 SDK.' }
 
 $null = New-Item -ItemType Directory -Path $BuildDirectory -Force
@@ -60,14 +72,14 @@ if (Test-Path -LiteralPath $outputMsix) { Remove-Item -LiteralPath $outputMsix -
 if ($LASTEXITCODE -ne 0) { throw "MakeAppx failed: $LASTEXITCODE" }
 
 if ($CertificateThumbprint) {
-    $signTool = Get-ChildItem $sdkBin -Filter SignTool.exe -Recurse -ErrorAction SilentlyContinue |
-        Where-Object { $_.FullName -match '\\x64\\SignTool\.exe$' } |
-        Sort-Object FullName -Descending | Select-Object -First 1
-    if (-not $signTool) { throw 'SignTool.exe not found. MSIX was built but not signed.' }
+    $signToolPath = Join-Path $sdkVersionDirectory.FullName 'x64\SignTool.exe'
+    if (-not (Test-Path -LiteralPath $signToolPath -PathType Leaf)) {
+        throw 'SignTool.exe not found next to MakeAppx in the selected SDK. MSIX was built but not signed.'
+    }
     $cert = Get-ChildItem "Cert:\CurrentUser\My\$CertificateThumbprint" -ErrorAction SilentlyContinue
     if (-not $cert) { throw 'Signing certificate not found in CurrentUser\My.' }
     if ($cert.Subject -ne 'CN=Screenshooter Developer') { throw "Unexpected certificate subject: $($cert.Subject)" }
-    & $signTool.FullName sign /fd SHA256 /sha1 $CertificateThumbprint $outputMsix
+    & $signToolPath sign /fd SHA256 /sha1 $CertificateThumbprint $outputMsix
     if ($LASTEXITCODE -ne 0) { throw "MSIX signing failed: $LASTEXITCODE" }
 }
 

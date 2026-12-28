@@ -6,9 +6,10 @@ from screenshooter import context_menu
 
 
 class FakeRegistryKey:
-    def __init__(self, registry, path):
+    def __init__(self, registry, path, can_query=True):
         self.registry = registry
         self.path = path
+        self.can_query = can_query
 
     @property
     def values(self):
@@ -23,6 +24,7 @@ class FakeRegistryKey:
 
 class FakeWinreg:
     HKEY_CURRENT_USER = object()
+    KEY_QUERY_VALUE = 1
     KEY_SET_VALUE = 2
     REG_SZ = 1
 
@@ -36,7 +38,8 @@ class FakeWinreg:
             raise PermissionError("access denied")
         if path not in self.values:
             raise FileNotFoundError(path)
-        return FakeRegistryKey(self, path)
+        can_query = len(args) < 2 or bool(args[1] & self.KEY_QUERY_VALUE)
+        return FakeRegistryKey(self, path, can_query=can_query)
 
     def CreateKeyEx(self, root, path, *args):
         if path == self.fail_create_path:
@@ -46,6 +49,8 @@ class FakeWinreg:
 
     @staticmethod
     def QueryValueEx(key, name):
+        if not key.can_query:
+            raise PermissionError("query denied")
         if name not in key.values:
             raise FileNotFoundError(name)
         return key.values[name], 1
@@ -154,6 +159,17 @@ def test_status_is_unavailable_when_registry_access_is_denied(monkeypatch):
     assert result["enabled"] is False
 
 
+def test_status_does_not_duplicate_missing_label_issue(registry):
+    registry.values = make_registry()
+    for extension in context_menu.EXTENSIONS:
+        del registry.values[menu_path(extension)][""]
+    result = context_menu.get_classic_menu_status()
+    for extension in context_menu.EXTENSIONS:
+        issues = result["extensions"][extension]["issues"]
+        assert issues.count("Не задано название пункта меню.") == 1
+        assert "Название пункта меню некорректно." not in issues
+
+
 def test_status_is_broken_when_command_subkey_is_missing(registry):
     registry.values = make_registry(missing_command=True)
     result = context_menu.get_classic_menu_status()
@@ -186,6 +202,41 @@ def test_disable_removes_only_values_owned_by_screenshooter(registry):
         path = menu_path(extension)
         assert registry.values[path] == {"ThirdParty": "keep-me"}
         assert registry.values[path + r"\command"] == {"Other": "keep-command"}
+
+
+def make_legacy_registry():
+    values = {}
+    legacy_icon = r"d:\Screenshooter\screenshooter\resources\icon.ico"
+    legacy_command = (
+        r'D:\Screenshooter\venv\Scripts\python.exe '
+        r'd:\Screenshooter\main.py "%1"'
+    )
+    for extension in context_menu.EXTENSIONS:
+        path = menu_path(extension)
+        values[path] = {"": context_menu.MENU_LABEL, "Icon": legacy_icon}
+        values[path + r"\command"] = {"": legacy_command}
+    return values
+
+
+def test_disable_removes_legacy_dev_registration_with_query_access(registry):
+    registry.values = make_legacy_registry()
+    assert context_menu.set_context_menu_enabled(False) is True
+    for extension in context_menu.EXTENSIONS:
+        path = menu_path(extension)
+        assert "" not in registry.values[path]
+        assert "Icon" not in registry.values[path]
+        assert "" not in registry.values[path + r"\command"]
+
+
+def test_enable_replaces_legacy_dev_registration(registry):
+    registry.values = make_legacy_registry()
+    assert context_menu.set_context_menu_enabled(True) is True
+    for extension in context_menu.EXTENSIONS:
+        path = menu_path(extension)
+        assert registry.values[path]["Icon"] == context_menu.EXPECTED_ICON
+        assert registry.values[path + r"\command"][""] == (
+            context_menu.EXPECTED_COMMAND
+        )
 
 
 def test_disable_does_not_remove_values_that_no_longer_match_ours(registry):

@@ -19,6 +19,7 @@ from PyQt5.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QPu
                              QAction, QFileDialog, QMessageBox, QApplication, QSizePolicy, QDialog,
                              QStyle, QMenu, QLabel, QShortcut, QTextBrowser)
 
+from .constants import clamp_annotation_scale
 from .screen_capture import ScreenCapture
 from .capture.virtual_screen import grab_screen_physical
 from .export import Exporter
@@ -610,22 +611,55 @@ class ScreenshotApp(QMainWindow):
             IconManager.icon("pipette", size=18)
         )
 
-    def apply_theme(self, theme_key: str):
+    def apply_annotation_scale(self, scale):
+        """Применяет масштаб аннотаций к представлению и виджетам ширины."""
+        scale = clamp_annotation_scale(scale, 1.0)
+        if sip.isdeleted(self.view):
+            return
+        self.view.annotation_scale = scale
+        self.view.widget_manager.sync_selection_properties()
+        self.thickness_widget.set_value_silent(self.view.get_current_width())
+
+    def apply_theme(self, theme_key: str, persist=True, show_status=True):
         theme_manager.set_theme(theme_key)
         theme_manager.apply(QApplication.instance())
         self._refresh_theme_icons()
         self.view.update_theme_colors()
-        self.settings.set_theme(theme_key)
-
         self.view.image_editor.status_bar_manager.reset_to_normal()
-
         CropCursorFactory.reset()
 
-        theme_names = {"light": "Светлая", "dark": "Тёмная", "system": "Системная"}
-        label = theme_names.get(theme_key, theme_key)
-        self.view.show_status_message(f"Тема: {label}", 2000)
+        if show_status:
+            theme_names = {"light": "Светлая", "dark": "Тёмная", "system": "Системная"}
+            label = theme_names.get(theme_key, theme_key)
+            self.view.show_status_message(f"Тема: {label}", 2000)
 
         self._update_window_minimum_width()
+        if persist:
+            self.settings.set_theme(theme_key)
+
+    def apply_theme_to_all_windows(self, theme_key, persist=False,
+                                   status_window=None):
+        """Применяет тему ко всем открытым редакторам приложения."""
+        windows = []
+        window_manager = getattr(self, "_window_manager", None)
+        if window_manager is not None:
+            windows = list(window_manager.windows)
+        if self not in windows:
+            windows.append(self)
+        for window in windows:
+            try:
+                if hasattr(window, 'apply_theme'):
+                    window.apply_theme(
+                        theme_key,
+                        persist=persist,
+                        show_status=(window is status_window),
+                    )
+                else:
+                    window.view.update_theme_colors()
+                    window.view.image_editor.status_bar_manager.reset_to_normal()
+                    window._update_window_minimum_width()
+            except (RuntimeError, AttributeError):
+                continue
 
     # --------------------------------------------------------------
     # Вставка изображений
@@ -639,7 +673,7 @@ class ScreenshotApp(QMainWindow):
             return False
         self.screenshot_pixmap = pixmap
         self._captured_window_is_autocad = False
-        self.display_screenshot(source_is_autocad=False)
+        self.display_screenshot(source_is_autocad=False, apply_enhancer=False)
         self.showNormal()
         self.raise_()
         self.activateWindow()
@@ -973,9 +1007,12 @@ class ScreenshotApp(QMainWindow):
             self.screenshot_pixmap = QPixmap.fromImage(enhanced)
             self._background_enhanced = True
 
-    def display_screenshot(self, source_is_autocad=False):
+    def display_screenshot(self, source_is_autocad=False, apply_enhancer=True):
         self._captured_window_is_autocad = bool(source_is_autocad)
-        self._prepare_captured_pixmap()
+        if apply_enhancer:
+            self._prepare_captured_pixmap()
+        else:
+            self._background_enhanced = False
         self.view.clear_pasted_images()
         self.scene.clear()
         self.view.active_text_item = None
@@ -1111,7 +1148,8 @@ class ScreenshotApp(QMainWindow):
         if dialog.exec_() == QDialog.Accepted:
             selected_theme = self.settings.theme
             if selected_theme != previous_theme:
-                self.apply_theme(selected_theme)
+                self.apply_theme_to_all_windows(
+                    selected_theme, persist=False, status_window=self)
             self._update_window_minimum_width()
             if self.tray_manager is not None:
                 self.tray_manager.update_windows_menu()

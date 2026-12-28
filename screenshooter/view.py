@@ -13,7 +13,8 @@ from PyQt5.QtWidgets import (QGraphicsView, QGraphicsScene, QGraphicsRectItem,
                              QGraphicsTextItem, QGraphicsItem, QStyle,
                              QInputDialog, QLabel, QApplication, QShortcut)
 
-from .constants import MIN_RECT_SIZE, MIN_ARROW_LENGTH
+from .constants import (MIN_RECT_SIZE, MIN_ARROW_LENGTH,
+                        clamp_annotation_scale, clamp_font_point_size)
 from .items import (TextItem, DimensionTextItem, RectangleItem, EllipseItem,
                     FilledRectItem, LineItem, WavyLineItem, ArrowItem,
                     CurvedArrowItem, DimensionItem, CloudItem)
@@ -38,7 +39,7 @@ from .tools import RectTool, EllipseTool, LineTool, ArrowTool, TextTool
 from .controllers import (ClipboardController, ManipulationController,
                           KeyboardManager, FloatingWidgetManager,
                           PastedImageController, BlurController,
-                          AnnotationResizeController)
+                          AnnotationResizeController, AnnotationSnapController)
 from .controllers.mouse_interaction_manager import MouseInteractionManager
 from .theme import theme_manager
 
@@ -141,6 +142,7 @@ class EditorView(QGraphicsView):
         self.clipboard_controller = ClipboardController(self)
         self.manipulation_controller = ManipulationController(self)
         self.annotation_resize_controller = AnnotationResizeController(self)
+        self.annotation_snap_controller = AnnotationSnapController(self)
         self.keyboard_manager = KeyboardManager(self)
         self.widget_manager = FloatingWidgetManager(self)
 
@@ -334,12 +336,14 @@ class EditorView(QGraphicsView):
     # Свойства и делегаты
     # ==============================================================
     def scaled_pen_width(self):
-        scale = max(0.01, float(getattr(self, 'annotation_scale', 1.0)))
-        return float(self.pen_width) * scale
+        scale = clamp_annotation_scale(
+            getattr(self, 'annotation_scale', 1.0), 1.0)
+        return max(0.01, float(self.pen_width) * scale)
 
     def scaled_text_point_size(self):
-        scale = max(0.01, float(getattr(self, 'annotation_scale', 1.0)))
-        return max(1, int(round(self.text_size * 4 * scale)))
+        scale = clamp_annotation_scale(
+            getattr(self, 'annotation_scale', 1.0), 1.0)
+        return clamp_font_point_size(self.text_size * 4 * scale, minimum=1)
 
     @property
     def crop_mode(self):
@@ -357,6 +361,7 @@ class EditorView(QGraphicsView):
         self.image_editor.set_background_item(item)
 
     def set_background_from_pixmap(self, pixmap):
+        self.annotation_snap_controller.clear()
         self.clear_pasted_images()
         self.scene().clear()
         self.active_text_item = None
@@ -393,6 +398,7 @@ class EditorView(QGraphicsView):
         self.background_changed.emit()
 
     def clear_scene(self):
+        self.annotation_snap_controller.clear()
         self.clear_pasted_images()
         self.scene().clear()
         self.active_text_item = None
@@ -799,7 +805,13 @@ class EditorView(QGraphicsView):
             font = QFont()
             font.setPointSize(self.scaled_text_point_size())
             ti.setFont(font)
-            ti.setPos(sp)
+            placement = sp
+            snap_controller = getattr(self, "annotation_snap_controller", None)
+            if snap_controller is not None:
+                snap_controller.begin()
+                placement = snap_controller.snap_point(sp)
+                snap_controller.clear()
+            ti.setPos(placement)
             self.scene().addItem(ti)
             self.active_text_item = ti
             ti.setSelected(True)
@@ -994,6 +1006,7 @@ class EditorView(QGraphicsView):
                 self.set_scene_rect_preserving_view(bg.sceneBoundingRect())
 
     def set_tool(self, t):
+        self.annotation_snap_controller.clear()
         self._deactivate_active_text()
 
         if self.image_editor.crop_mode:

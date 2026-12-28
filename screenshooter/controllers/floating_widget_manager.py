@@ -15,7 +15,9 @@ from ..items import (RectangleItem, EllipseItem, FilledRectItem, CloudItem,
                      LineItem, WavyLineItem, ArrowItem, CurvedArrowItem,
                      DimensionItem, TextItem)
 from ..items.pasted_image_item import PastedImageItem
-from ..history import ChangePenCommand, ChangeBrushCommand, ChangeImageOpacityCommand
+from ..constants import clamp_annotation_scale, clamp_font_point_size
+from ..history import (ChangePenCommand, ChangeHeadTypeCommand,
+                       ChangeBrushCommand, ChangeImageOpacityCommand)
 from ..theme import theme_manager
 
 
@@ -92,10 +94,16 @@ class FloatingWidgetManager:
         self.view.arrow_mode = m
 
     def _on_arrow_head_type_changed(self, kind):
+        if kind not in ('triangle', 'barbed', 'dot'):
+            return
         self.view.arrow_head_type = kind
         self.view.arrow_head_widget.set_current_head_type(kind)
         selected = self.view.scene().selectedItems()
-        if len(selected)==1 and isinstance(selected[0],(ArrowItem,CurvedArrowItem)): selected[0].set_head_type(kind)
+        if len(selected) == 1 and isinstance(selected[0], (ArrowItem, CurvedArrowItem)):
+            item = selected[0]
+            old_kind = item.head_type()
+            if old_kind != kind:
+                self.view.history.push(ChangeHeadTypeCommand(item, old_kind, kind))
 
     def _on_line_mode_changed(self, m):
         self.view.line_mode = m
@@ -183,6 +191,10 @@ class FloatingWidgetManager:
     # Видимость и синхронизация
     # ==============================================================
 
+    def _annotation_scale(self):
+        return clamp_annotation_scale(
+            getattr(self.view, 'annotation_scale', 1.0), 1.0)
+
     def sync_selection_properties(self):
         """Синхронизирует свойства выделенного элемента с виджетами."""
         view = self.view
@@ -191,28 +203,30 @@ class FloatingWidgetManager:
             self.update_info_widget_content(view.current_pen_color, view.pen_width)
             return
         item = sel[0]
+        scale = self._annotation_scale()
         color = None
         width = None
         if isinstance(item, QGraphicsTextItem):
             color = item.defaultTextColor()
             if isinstance(item, TextItem):
-                width = max(1, int(round(item.font().pointSize() / 4)))
+                point_size = item.font().pointSizeF()
+                width = max(1, int(round(point_size / (4.0 * scale))))
         elif isinstance(item, (RectangleItem, EllipseItem, ArrowItem,
                                CurvedArrowItem, CloudItem, LineItem, WavyLineItem)):
             if hasattr(item, 'pen'):
                 pen = item.pen()
                 color = pen.color()
-                width = int(pen.widthF())
+                width = max(1, int(round(pen.widthF() / scale)))
             elif hasattr(item, '_pen'):
                 color = item._pen.color()
-                width = int(item._pen.widthF())
+                width = max(1, int(round(item._pen.widthF() / scale)))
         elif isinstance(item, FilledRectItem):
             brush = item.brush()
             color = brush.color() if brush.style() == Qt.SolidPattern else QColor(255, 0, 0)
             width = 2
         elif isinstance(item, DimensionItem):
             color = item._pen.color()
-            width = int(item._pen.widthF())
+            width = max(1, int(round(item._pen.widthF() / scale)))
         else:
             return
         if color and color.isValid():
@@ -258,6 +272,10 @@ class FloatingWidgetManager:
         view.line_mode_widget.setVisible(False)
         view.text_format_widget.setVisible(False)
 
+        if view.image_editor.crop_mode or view.blur_controller.blur_mode:
+            view.layout_manager.update_all(immediate=True)
+            return
+
         if view.active_text_item is not None:
             view.text_format_widget.setVisible(True)
             view.text_format_widget.raise_()
@@ -269,7 +287,7 @@ class FloatingWidgetManager:
             self.update_image_opacity_widget()
         # Селектор наконечника доступен и при редактировании выделенной стрелки.
         if len(selected) == 1 and isinstance(selected[0], (ArrowItem, CurvedArrowItem)):
-            view.arrow_head_widget.set_current_head_type(selected[0]._head_type)
+            view.arrow_head_widget.set_current_head_type(selected[0].head_type())
             view.arrow_head_widget.setVisible(True)
             view.arrow_head_widget.raise_()
             view.layout_manager.update_all(immediate=True)
@@ -282,10 +300,6 @@ class FloatingWidgetManager:
                 view.text_format_widget.raise_()
                 view.layout_manager.update_all(immediate=True)
                 return
-
-        if view.image_editor.crop_mode or view.blur_controller.blur_mode:
-            view.layout_manager.update_all(immediate=True)
-            return
 
         if view.current_tool == 'text':
             view.text_format_widget.setVisible(True)
@@ -336,19 +350,21 @@ class FloatingWidgetManager:
 
     def apply_current_style_to_selected(self, pen_color=None, pen_width=None):
         view = self.view
+        scale = self._annotation_scale()
         for item in view.scene().selectedItems():
             if isinstance(item, DimensionItem):
                 if pen_color:
                     item.setPen(QPen(pen_color, item._pen.widthF()))
                 if pen_width:
-                    item.setPen(QPen(item._pen.color(), pen_width))
+                    item.setPen(QPen(item._pen.color(), pen_width * scale))
                 continue
             if isinstance(item, TextItem):
                 if pen_color:
                     item.setDefaultTextColor(pen_color)
                 if pen_width:
                     font = item.font()
-                    font.setPointSize(max(1, pen_width * 4))
+                    font.setPointSize(clamp_font_point_size(
+                        pen_width * 4 * scale, minimum=1))
                     item.setFont(font)
                 item.update()
                 continue
@@ -363,7 +379,7 @@ class FloatingWidgetManager:
                                  CurvedArrowItem, CloudItem, LineItem, WavyLineItem)):
                 current_pen = item.pen()
                 new_color = pen_color if pen_color else current_pen.color()
-                new_width = pen_width if pen_width else current_pen.widthF()
+                new_width = (pen_width * scale) if pen_width else current_pen.widthF()
                 new_pen = QPen(new_color, new_width)
                 if isinstance(item, (RectangleItem, EllipseItem, CloudItem,
                                      LineItem, WavyLineItem)):
@@ -400,15 +416,17 @@ class FloatingWidgetManager:
         view = self.view
         v = max(1, min(100, int(v)))
         view.text_size = v
+        point_size = clamp_font_point_size(
+            v * 4 * self._annotation_scale(), minimum=1)
         st = self.get_selected_text_item()
         if st:
             font = st.font()
-            font.setPointSize(max(1, v * 4))
+            font.setPointSize(point_size)
             st.setFont(font)
             st.update()
         if view.active_text_item and isinstance(view.active_text_item, TextItem):
             font = view.active_text_item.font()
-            font.setPointSize(max(1, v * 4))
+            font.setPointSize(point_size)
             view.active_text_item.setFont(font)
             view.active_text_item.update()
 
@@ -433,14 +451,16 @@ class FloatingWidgetManager:
 
     def get_current_width(self):
         view = self.view
+        scale = self._annotation_scale()
         sd = self.get_selected_dimension_item()
         if sd:
-            return max(1, int(round(sd._pen.widthF())))
+            return max(1, int(round(sd._pen.widthF() / scale)))
         st = self.get_selected_text_item()
         if st:
-            return max(1, int(round(st.font().pointSize() / 4)))
+            return max(1, int(round(st.font().pointSizeF() / (4.0 * scale))))
         if view.active_text_item:
-            return max(1, int(round(view.active_text_item.font().pointSize() / 4)))
+            return max(1, int(round(
+                view.active_text_item.font().pointSizeF() / (4.0 * scale))))
         if view.current_tool == 'text':
             return view.text_size
         return view.pen_width

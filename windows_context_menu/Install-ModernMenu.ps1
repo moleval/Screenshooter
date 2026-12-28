@@ -6,14 +6,21 @@ param(
 
     [Parameter(Mandatory = $true)]
     [ValidateScript({ Test-Path -LiteralPath $_ -PathType Container })]
-    [string]$PayloadDirectory
+    [string]$PayloadDirectory,
+
+    [string]$ApplicationRoot = 'D:\Screenshooter'
 )
 
 $ErrorActionPreference = 'Stop'
 $packageName = 'Moleval.Screenshooter.ContextMenu'
 $expectedPublisher = 'CN=Screenshooter Developer'
 $clsid = '2E50E830-88F2-4A3A-9A6C-6A318C724410'
-$ApplicationRoot = 'D:\Screenshooter'
+$fixedApplicationRoot = 'D:\Screenshooter'
+$normalizedApplicationRoot = [System.IO.Path]::GetFullPath($ApplicationRoot.Trim()).TrimEnd('\')
+if (-not [string]::Equals($normalizedApplicationRoot, $fixedApplicationRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
+    throw "ExternalLocation is fixed to $fixedApplicationRoot; alternate ApplicationRoot is not allowed."
+}
+$ApplicationRoot = $fixedApplicationRoot
 $applicationExe = Join-Path $ApplicationRoot 'Screenshooter.exe'
 $targetDirectory = Join-Path $ApplicationRoot 'ContextMenu'
 $managedFiles = @(
@@ -83,9 +90,26 @@ if ($existingPackages.Count -gt 0) {
         Where-Object { $_.ComServer } | ForEach-Object { $_.ComServer.SurrogateServer.Class } |
         Where-Object { $_.Id -eq $clsid } | Select-Object -First 1
     $existingVisual = $existingApplication.SelectSingleNode("*[local-name()='VisualElements']")
+    $existingVersionMatches = $false
+    $existingMinVersionMatches = $false
+    try {
+        $existingVersionMatches = (
+            [version]$existingManifest.Package.Identity.Version -eq
+            [version]$manifest.Package.Identity.Version
+        )
+    } catch {}
+    try {
+        $existingMinVersionMatches = (
+            [version]$existingManifest.Package.Dependencies.TargetDeviceFamily.MinVersion -eq
+            [version]$manifest.Package.Dependencies.TargetDeviceFamily.MinVersion
+        )
+    } catch {}
     $registrationAlreadyCurrent = (
         $existingManifest.Package.Identity.Name -eq $packageName -and
         $existingManifest.Package.Identity.Publisher -eq $expectedPublisher -and
+        $existingVersionMatches -and
+        $existingManifest.Package.Identity.ProcessorArchitecture -eq $manifest.Package.Identity.ProcessorArchitecture -and
+        $existingMinVersionMatches -and
         $existingApplication.Executable -eq 'Screenshooter.exe' -and
         $existingClass -and $existingClass.Path -eq 'ContextMenu\ScreenshooterContextMenu.dll' -and
         $existingVisual -and

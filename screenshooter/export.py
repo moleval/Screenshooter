@@ -76,12 +76,17 @@ class Exporter:
             getattr(self.view, "manipulation_controller", None),
             "snap_guides", None,
         )
+        annotation_snap = getattr(
+            self.view, "annotation_snap_controller", None
+        )
 
         self.view.blur_controller.hide_blur_regions_for_render()
         self.view.hide_pasted_image_handles_for_render()
         crop_states = crop_overlay.hide_for_render() if crop_overlay is not None else []
         if snap_guides is not None:
             snap_guides.clear_guides()
+        if annotation_snap is not None:
+            annotation_snap.clear_guides()
         if annotation_controller is not None:
             annotation_controller.remove_handles()
 

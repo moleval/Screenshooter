@@ -10,7 +10,8 @@ from PyQt5.QtWidgets import QUndoStack
 from .item_commands import (AddItemCommand, RemoveItemCommand,
                             MoveItemCommand, MoveItemsCommand,
                             ResizeItemCommand, ChangePenCommand,
-                            ChangeBrushCommand, ChangeTextCommand)
+                            ChangeHeadTypeCommand, ChangeBrushCommand,
+                            ChangeTextCommand)
 from .background_commands import CropCommand, RotateCommand, BlurCommand
 from .blur_commands import (AddBlurRegionCommand, RemoveBlurRegionCommand,
                             MoveBlurRegionCommand, ResizeBlurRegionCommand)
@@ -26,7 +27,8 @@ __all__ = [
     # Команды элементов
     'AddItemCommand', 'RemoveItemCommand',
     'MoveItemCommand', 'MoveItemsCommand',
-    'ResizeItemCommand', 'ChangePenCommand', 'ChangeBrushCommand', 'ChangeTextCommand',
+    'ResizeItemCommand', 'ChangePenCommand', 'ChangeHeadTypeCommand',
+    'ChangeBrushCommand', 'ChangeTextCommand',
     # Команды фона
     'CropCommand', 'RotateCommand', 'BlurCommand',
     # Команды зон размытия
