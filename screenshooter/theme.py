@@ -298,6 +298,31 @@ class ThemeManager:
             padding: 2px;
         }}
 
+        /* ===== QComboBox ===== */
+        QComboBox {{
+            background-color: {c['btn_bg']};
+            color: {c['text']};
+            border: 1px solid {c['border']};
+            border-radius: 2px;
+            padding: 2px 6px;
+            min-height: 22px;
+        }}
+        QComboBox:hover {{
+            background-color: {c['btn_hover']};
+        }}
+        QComboBox:disabled {{
+            background-color: {c['btn_bg']};
+            color: {c['border']};
+        }}
+        QComboBox QAbstractItemView {{
+            background-color: {c['btn_bg']};
+            color: {c['text']};
+            border: 1px solid {c['border']};
+            selection-background-color: {selection_bg.name()};
+            selection-color: {c['text']};
+            outline: 0;
+        }}
+
         /* ===== QColorDialog numeric values ===== */
         QSpinBox, QDoubleSpinBox {{
             background-color: {c['btn_bg']};
