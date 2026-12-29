@@ -138,6 +138,9 @@ def test_handle_cancel_idempotent(view_and_scene):
     assert view.temp_item is not None
 
     assert manager.handle_cancel() is True
+    # Второй Escape при активном инструменте переключает на выделение.
+    assert manager.handle_cancel() is True
+    assert view.current_tool is None
     assert manager.handle_cancel() is False   # уже нечего отменять
 
 

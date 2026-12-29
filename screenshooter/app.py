@@ -1062,6 +1062,11 @@ class ScreenshotApp(QMainWindow):
         self._sync_palette_to_tool(tn)
         self.view.setFocus()
 
+    def activate_pointer_tool(self):
+        """Переключает окно на инструмент выделения (указатель)."""
+        self.pointer_action.setChecked(True)
+        self.set_tool(None)
+
     def change_width(self, v):
         transform = self.view.transform()
         self.view.auto_fit = False

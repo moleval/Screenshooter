@@ -322,7 +322,8 @@ class MouseInteractionManager:
         Возвращает True, если состояние было изменено или операция отменена;
         False, если отменять нечего.
         """
-        # 1. Незавершённая drawing operation (temp_item) отменяется первой
+        # 1. Незавершённая drawing operation (temp_item) отменяется первой,
+        # но активный инструмент аннотации остаётся выбранным.
         if self.view.temp_item is not None:
             if self.view.temp_item.scene() is self.view.scene():
                 self.view.scene().removeItem(self.view.temp_item)
@@ -349,7 +350,18 @@ class MouseInteractionManager:
             self.view._deactivate_active_text()
             return True
 
-        # 5. Снятие выделения с восстановлением временного инструмента
+        # 5. Активный инструмент аннотации без рисования — переключение
+        # на указатель/инструмент выделения.
+        if self.view.current_tool is not None:
+            window = self.view.window()
+            activate_pointer = getattr(window, "activate_pointer_tool", None)
+            if callable(activate_pointer):
+                activate_pointer()
+            else:
+                self.view.set_tool(None)
+            return True
+
+        # 6. Снятие выделения с восстановлением временного инструмента
         selected = self.view.scene().selectedItems()
         if selected:
             self.view.scene().clearSelection()
