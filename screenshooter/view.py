@@ -335,15 +335,30 @@ class EditorView(QGraphicsView):
     # ==============================================================
     # Свойства и делегаты
     # ==============================================================
-    def scaled_pen_width(self):
-        scale = clamp_annotation_scale(
+    def set_annotation_scale(self, scale):
+        """Меняет масштаб аннотаций, сохраняя выбранную пользователем
+        базовую толщину/размер текста как фактические единицы сцены."""
+        new_scale = clamp_annotation_scale(scale, 1.0)
+        old_scale = clamp_annotation_scale(
             getattr(self, 'annotation_scale', 1.0), 1.0)
-        return max(0.01, float(self.pen_width) * scale)
+        if abs(new_scale - old_scale) > 1e-9:
+            ratio = new_scale / old_scale
+            self.pen_width = max(
+                1, min(100, int(round(self.pen_width * ratio))))
+            self.text_size = max(
+                1, min(100, int(round(self.text_size * ratio))))
+        self.annotation_scale = new_scale
+        widget_manager = getattr(self, 'widget_manager', None)
+        if widget_manager is not None:
+            widget_manager.sync_selection_properties()
+
+    def scaled_pen_width(self):
+        # pen_width уже хранится в фактических единицах сцены; масштаб
+        # применён при установке значения по умолчанию/из настроек.
+        return max(0.01, float(self.pen_width))
 
     def scaled_text_point_size(self):
-        scale = clamp_annotation_scale(
-            getattr(self, 'annotation_scale', 1.0), 1.0)
-        return clamp_font_point_size(self.text_size * 4 * scale, minimum=1)
+        return clamp_font_point_size(self.text_size * 4, minimum=1)
 
     @property
     def crop_mode(self):

@@ -132,7 +132,7 @@ class ScreenshotApp(QMainWindow):
 
         self.scene = QGraphicsScene()
         self.view = EditorView(self.scene)
-        self.view.annotation_scale = self.settings.annotation_scale
+        self.view.set_annotation_scale(self.settings.annotation_scale)
         self.view.zoomChangedByWheel.connect(self._on_view_zoom_changed)
         self.view.zoom_widget.zoomChanged.connect(self.set_zoom)
 
@@ -377,7 +377,9 @@ class ScreenshotApp(QMainWindow):
         self._background_enhanced = False
         self._captured_window_is_autocad = False
         self.user_zoomed = False
-        self.thickness_widget.set_value_silent(2)
+        self.thickness_widget.set_value_silent(self.view.get_current_width())
+        self.view.widget_manager.update_info_widget_content(
+            self.view.current_pen_color, self.view.pen_width)
 
         self.statusBar().hide()
 
@@ -616,8 +618,7 @@ class ScreenshotApp(QMainWindow):
         scale = clamp_annotation_scale(scale, 1.0)
         if sip.isdeleted(self.view):
             return
-        self.view.annotation_scale = scale
-        self.view.widget_manager.sync_selection_properties()
+        self.view.set_annotation_scale(scale)
         self.thickness_widget.set_value_silent(self.view.get_current_width())
 
     def apply_theme(self, theme_key: str, persist=True, show_status=True):
@@ -1107,8 +1108,8 @@ class ScreenshotApp(QMainWindow):
             return
         self.view.update_text_format_widget_visibility()
         sel = self.scene.selectedItems()
+        self.thickness_widget.set_value_silent(self.view.get_current_width())
         if not sel:
-            self.thickness_widget.set_value_silent(self.view.pen_width)
             self.color_palette.set_current_color(self.view.current_pen_color)
 
     def delete_selected(self):

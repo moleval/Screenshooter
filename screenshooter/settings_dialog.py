@@ -201,7 +201,10 @@ class SettingsDialog(QDialog):
         """Применяет масштаб аннотаций ко всем открытым редакторам."""
         parent_view = getattr(self.parent(), 'view', None)
         if parent_view is not None:
-            parent_view.annotation_scale = scale
+            if hasattr(parent_view, 'set_annotation_scale'):
+                parent_view.set_annotation_scale(scale)
+            else:
+                parent_view.annotation_scale = scale
         app = QApplication.instance()
         if app is None:
             return

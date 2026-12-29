@@ -150,15 +150,18 @@ def test_annotation_scale_and_font_size_are_clamped(qapp):
     assert clamp_font_point_size(1e20) == MAX_ANNOTATION_POINT_SIZE
 
     view = EditorView(QGraphicsScene())
-    view.annotation_scale = 1e20
-    view.text_size = 100
+    view.set_annotation_scale(1e20)
+    assert view.annotation_scale == MAX_ANNOTATION_SCALE
+    assert view.pen_width == 40  # 2 * MAX_ANNOTATION_SCALE
+    assert view.text_size == 100  # ограничено диапазоном виджета
+    view.text_size = 100000
     assert view.scaled_text_point_size() == MAX_ANNOTATION_POINT_SIZE
     font = QFont()
     font.setPointSize(view.scaled_text_point_size())
     assert font.pointSize() <= MAX_ANNOTATION_POINT_SIZE
 
     view.text_size = 10
-    assert view.scaled_text_point_size() == 800
+    assert view.scaled_text_point_size() == 40
 
 
 def test_settings_load_clamps_too_large_annotation_scale(tmp_path, monkeypatch):
@@ -211,12 +214,12 @@ def test_settings_dialog_rejects_annotation_scale_above_limit(qapp, monkeypatch)
 # 9. Согласованное редактирование толщины при annotation_scale != 1
 # ---------------------------------------------------------------------------
 
-def test_selection_width_and_apply_use_annotation_scale(qapp):
+def test_selection_width_and_apply_use_effective_units(qapp):
     scene = QGraphicsScene()
     view = EditorView(scene)
-    view.annotation_scale = 2.0
-    view.pen_width = 3
-    view.text_size = 5
+    view.set_annotation_scale(2.0)
+    assert view.pen_width == 4
+    assert view.text_size == 20
 
     rect_item = RectangleItem(
         QRectF(0, 0, 80, 40),
@@ -226,14 +229,14 @@ def test_selection_width_and_apply_use_annotation_scale(qapp):
     scene.clearSelection()
     rect_item.setSelected(True)
 
-    assert view.get_current_width() == 3
-    view.widget_manager.sync_selection_properties()
-    assert view.info_widget.thickness_label.text() == "x3"
-
-    view.apply_current_style_to_selected(pen_width=4)
-    assert rect_item.pen().widthF() == pytest.approx(8.0)
+    assert view.get_current_width() == 4
     view.widget_manager.sync_selection_properties()
     assert view.info_widget.thickness_label.text() == "x4"
+
+    view.apply_current_style_to_selected(pen_width=8)
+    assert rect_item.pen().widthF() == pytest.approx(8.0)
+    view.widget_manager.sync_selection_properties()
+    assert view.info_widget.thickness_label.text() == "x8"
 
     text_item = TextItem(view)
     font = QFont()
@@ -243,19 +246,19 @@ def test_selection_width_and_apply_use_annotation_scale(qapp):
     scene.clearSelection()
     text_item.setSelected(True)
 
-    assert view.get_current_width() == 5
+    assert view.get_current_width() == 20
     view.widget_manager.sync_selection_properties()
-    assert view.info_widget.thickness_label.text() == "x5"
+    assert view.info_widget.thickness_label.text() == "x20"
 
     view.set_text_size(7)
-    assert text_item.font().pointSize() == 56
+    assert text_item.font().pointSize() == 28
     assert view.get_current_width() == 7
 
 
-def test_active_text_width_is_reported_in_base_units(qapp):
+def test_active_text_width_is_reported_in_effective_units(qapp):
     scene = QGraphicsScene()
     view = EditorView(scene)
-    view.annotation_scale = 2.5
+    view.set_annotation_scale(2.5)
     view.text_size = 10
 
     text_item = TextItem(view)
@@ -267,6 +270,45 @@ def test_active_text_width_is_reported_in_base_units(qapp):
     scene.clearSelection()
 
     assert view.get_current_width() == 10
+
+
+def test_app_with_scale_five_displays_effective_default_thickness(
+        tmp_path, qapp, monkeypatch):
+    from screenshooter.app import ScreenshotApp
+
+    settings = _make_temp_settings(tmp_path, monkeypatch)
+    settings.annotation_scale = 5.0
+    app = ScreenshotApp(settings=settings)
+    try:
+        assert app.view.annotation_scale == pytest.approx(5.0)
+        assert app.view.pen_width == 10
+        assert app.view.scaled_pen_width() == pytest.approx(10.0)
+        assert app.thickness_widget._value == 10
+        assert app.view.info_widget.thickness_label.text() == "x10"
+
+        scene = app.scene
+        item = RectangleItem(
+            QRectF(0, 0, 80, 40),
+            QPen(QColor("red"), app.view.scaled_pen_width()),
+        )
+        scene.addItem(item)
+        scene.clearSelection()
+        item.setSelected(True)
+        app._on_scene_selection_changed()
+        assert app.view.get_current_width() == 10
+        assert app.thickness_widget._value == 10
+        app.view.widget_manager.sync_selection_properties()
+        assert app.view.info_widget.thickness_label.text() == "x10"
+
+        # Изменение масштаба в настройках меняет значение по умолчанию
+        # для новых аннотаций, а не рисует поверх фактической толщины.
+        scene.clearSelection()
+        app.apply_annotation_scale(2.0)
+        assert app.view.annotation_scale == pytest.approx(2.0)
+        assert app.view.pen_width == 4
+        assert app.thickness_widget._value == 4
+    finally:
+        app.close()
 
 
 # ---------------------------------------------------------------------------
@@ -307,6 +349,10 @@ def test_annotation_scale_is_propagated_to_all_windows(tmp_path, qapp,
         assert settings.annotation_scale == pytest.approx(3.5)
         assert app1.view.annotation_scale == pytest.approx(3.5)
         assert app2.view.annotation_scale == pytest.approx(3.5)
+        assert app1.view.pen_width == 7
+        assert app2.view.pen_width == 7
+        assert app1.thickness_widget._value == 7
+        assert app2.thickness_widget._value == 7
     finally:
         app1.close()
         app2.close()
