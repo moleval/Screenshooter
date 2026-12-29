@@ -81,6 +81,19 @@ def test_rect_wrapper_can_hide_midpoints(graphics_view):
     assert set(handles.handle_items) == {"tl", "tr", "bl", "br"}
 
 
+def test_set_fill_color_updates_existing_handle_brushes(graphics_view):
+    handles = CropHandles(graphics_view)
+    handles.create_rect_handles(QRectF(10, 20, 100, 80))
+    new_color = QColor("#ff5500")
+
+    handles.set_fill_color(new_color)
+
+    for handle_id, item in handles.handle_items.items():
+        if handle_id == "rotate":
+            continue
+        assert item.brush().color() == new_color
+
+
 def test_annotation_handle_theme_colors_are_defined():
     light = ThemeManager("light").get_color("annotation_handle")
     dark = ThemeManager("dark").get_color("annotation_handle")

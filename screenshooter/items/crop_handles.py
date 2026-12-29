@@ -64,6 +64,20 @@ class CropHandles:
         """Явная обёртка для стандартных прямоугольных маркеров."""
         self.create_handles(rect)
 
+    def set_fill_color(self, color):
+        """Обновляет цвет заливки обычных маркеров под текущую тему."""
+        self.fill_color = QColor(color)
+        for handle_id, handle in self.handle_items.items():
+            if handle_id == 'rotate':
+                continue
+            try:
+                if sip.isdeleted(handle):
+                    continue
+                handle.setBrush(self.fill_color)
+                handle.update()
+            except RuntimeError:
+                continue
+
     def set_rotate_color(self, color):
         color = QColor(color)
         if color == self.rotate_color:

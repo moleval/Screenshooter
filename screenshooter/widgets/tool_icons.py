@@ -10,6 +10,20 @@ import math
 from PyQt5.QtCore import Qt, QRectF, QPointF
 from PyQt5.QtGui import QPixmap, QPainter, QPen, QColor, QPolygonF, QFont, QIcon, QPainterPath
 
+from ..theme import theme_manager
+
+
+def _mode_icon_color():
+    """Нейтральный цвет иконок плавающих панелей в текущей теме."""
+    return QColor(theme_manager.get_color("text"))
+
+
+def _dimension_icon_color():
+    """Красный акцент иконки размерной линии, читаемый в обеих темах."""
+    if theme_manager.effective_theme == "dark":
+        return QColor("#FF7B72")
+    return QColor("#A00000")
+
 
 def create_tool_icon(tool_type, color):
     pixmap = QPixmap(32, 32)
@@ -53,17 +67,18 @@ def create_line_mode_icon(mode):
     pixmap.fill(Qt.transparent)
     painter = QPainter(pixmap)
     painter.setRenderHint(QPainter.Antialiasing)
+    color = _mode_icon_color()
 
     if mode == "straight":
-        painter.setPen(QPen(QColor(50, 50, 50), 2))
+        painter.setPen(QPen(color, 2))
         painter.drawLine(3, 13, 23, 13)
     elif mode == "dashed":
-        pen = QPen(QColor(50, 50, 50), 2)
+        pen = QPen(color, 2)
         pen.setStyle(Qt.DashLine)
         painter.setPen(pen)
         painter.drawLine(3, 13, 23, 13)
     elif mode == "wavy":
-        painter.setPen(QPen(QColor(50, 50, 50), 2))
+        painter.setPen(QPen(color, 2))
         path = QPainterPath()
         path.moveTo(3, 13)
         x_start, y_start = 3, 13
@@ -83,7 +98,7 @@ def create_arrow_mode_icon(mode):
     pixmap.fill(Qt.transparent)
     painter = QPainter(pixmap)
     painter.setRenderHint(QPainter.Antialiasing)
-    color = QColor(50, 50, 50)
+    color = _mode_icon_color()
 
     if mode == "straight":
         painter.setPen(QPen(color, 2))
@@ -133,7 +148,7 @@ def create_arrow_mode_icon(mode):
         painter.setBrush(color)
         painter.drawPolygon(QPolygonF([p1, p2, p3]))
     elif mode == "dimension":
-        dimension_color = QColor(160, 0, 0)
+        dimension_color = _dimension_icon_color()
         painter.setPen(QPen(dimension_color, 1))
         painter.drawLine(3, 15, 23, 15)
         painter.setBrush(dimension_color)
@@ -142,7 +157,7 @@ def create_arrow_mode_icon(mode):
         painter.setPen(QPen(dimension_color, 2))
         painter.drawLine(3, 10, 3, 20)
         painter.drawLine(23, 10, 23, 20)
-        painter.setPen(QColor(50, 50, 50))
+        painter.setPen(color)
         painter.setFont(QFont("Arial", 10))
         painter.drawText(QRectF(5, 0, 16, 10), Qt.AlignCenter, "22")
     painter.end()
@@ -152,7 +167,7 @@ def create_arrow_mode_icon(mode):
 def create_arrow_head_icon(head_type):
     pixmap=QPixmap(28,28); pixmap.fill(Qt.transparent)
     painter=QPainter(pixmap); painter.setRenderHint(QPainter.Antialiasing)
-    color=QColor(50,50,50); painter.setPen(QPen(color,2,Qt.SolidLine,Qt.RoundCap,Qt.RoundJoin))
+    color=_mode_icon_color(); painter.setPen(QPen(color,2,Qt.SolidLine,Qt.RoundCap,Qt.RoundJoin))
     line_end = 18 if head_type == 'dot' else (16 if head_type == 'barbed' else 17)
     painter.drawLine(3,14,line_end,14)
     painter.setPen(Qt.NoPen); painter.setBrush(color)
@@ -169,12 +184,13 @@ def create_shape_mode_icon(mode):
     pixmap.fill(Qt.transparent)
     painter = QPainter(pixmap)
     painter.setRenderHint(QPainter.Antialiasing)
+    color = _mode_icon_color()
     if mode == "rect":
-        painter.setPen(QPen(QColor(50, 50, 50), 2))
+        painter.setPen(QPen(color, 2))
         painter.setBrush(Qt.NoBrush)
         painter.drawRect(QRectF(3, 7, 20, 12))
     elif mode == "square":
-        painter.setPen(QPen(QColor(50, 50, 50), 2))
+        painter.setPen(QPen(color, 2))
         painter.setBrush(Qt.NoBrush)
         painter.drawRect(QRectF(3, 3, 20, 20))
     elif mode == "filled":
@@ -193,16 +209,17 @@ def create_ellipse_mode_icon(mode):
     pixmap.fill(Qt.transparent)
     painter = QPainter(pixmap)
     painter.setRenderHint(QPainter.Antialiasing)
+    color = _mode_icon_color()
     if mode == "ellipse":
-        painter.setPen(QPen(QColor(50, 50, 50), 2))
+        painter.setPen(QPen(color, 2))
         painter.setBrush(Qt.NoBrush)
         painter.drawEllipse(QRectF(3, 7, 20, 12))
     elif mode == "circle":
-        painter.setPen(QPen(QColor(50, 50, 50), 2))
+        painter.setPen(QPen(color, 2))
         painter.setBrush(Qt.NoBrush)
         painter.drawEllipse(QRectF(3, 3, 20, 20))
     elif mode == "cloud":
-        painter.setPen(QPen(QColor(50, 50, 50), 2))
+        painter.setPen(QPen(color, 2))
         painter.setBrush(Qt.NoBrush)
         x0, y0, x1, y1 = 4, 4, 22, 22
         amp, segments = 2, 3

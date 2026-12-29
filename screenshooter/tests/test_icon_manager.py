@@ -126,6 +126,46 @@ def test_icon_manager_disabled_icon_is_transparent(qapp):
     assert disabled_alpha == round(255 * IconManager.DISABLED_OPACITY)
 
 
+def test_app_theme_switch_refreshes_print_button_icon(qapp):
+    from screenshooter.app import ScreenshotApp
+
+    app = ScreenshotApp()
+    try:
+        app.apply_theme("dark")
+        dark = app.print_btn.icon().pixmap(
+            IconManager.ICON_SIZE, QIcon.Normal, QIcon.Off
+        )
+        assert _has_color_close_to(dark, (255, 255, 255))
+
+        app.apply_theme("light")
+        light = app.print_btn.icon().pixmap(
+            IconManager.ICON_SIZE, QIcon.Normal, QIcon.Off
+        )
+        assert _has_color_close_to(light, (51, 51, 51))
+    finally:
+        app.close()
+
+
+def test_floating_mode_icons_follow_theme(qapp):
+    from screenshooter.app import ScreenshotApp
+
+    app = ScreenshotApp()
+    try:
+        app.apply_theme("dark")
+        dark_rect = app.view.shape_mode_widget.rect_btn.icon().pixmap(26, 26)
+        dark_head = app.view.arrow_head_widget.buttons["triangle"].icon().pixmap(26, 26)
+        assert _has_color_close_to(dark_rect, (255, 255, 255))
+        assert _has_color_close_to(dark_head, (255, 255, 255))
+
+        app.apply_theme("light")
+        light_rect = app.view.shape_mode_widget.rect_btn.icon().pixmap(26, 26)
+        light_head = app.view.arrow_head_widget.buttons["triangle"].icon().pixmap(26, 26)
+        assert _has_color_close_to(light_rect, (51, 51, 51))
+        assert _has_color_close_to(light_head, (51, 51, 51))
+    finally:
+        app.close()
+
+
 def test_app_theme_switch_refreshes_existing_editing_icon(qapp):
     from screenshooter.app import ScreenshotApp
 

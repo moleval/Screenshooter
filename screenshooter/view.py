@@ -1134,6 +1134,39 @@ class EditorView(QGraphicsView):
         from .controllers.crop_cursor_factory import CropCursorFactory
         CropCursorFactory.reset()
 
+        # Иконки плавающих панелей режимов создаются растровыми, поэтому
+        # их нужно перерисовать после смены темы.
+        for widget in (
+            self.shape_mode_widget,
+            self.ellipse_mode_widget,
+            self.arrow_mode_widget,
+            self.arrow_head_widget,
+            self.line_mode_widget,
+        ):
+            refresh = getattr(widget, "refresh_theme_icons", None)
+            if refresh is not None:
+                refresh()
+
+        # Активные маркеры выделения тоже хранят цвет темы.
+        crop_color = theme_manager.get_color('crop_rect')
+        annotation_color = theme_manager.get_color('annotation_handle')
+        for pasted in self.pasted_images:
+            handles = getattr(pasted, 'handles', None)
+            if handles is not None:
+                handles.set_fill_color(crop_color)
+        for blur_item in getattr(self.blur_controller, 'blur_region_items', ()):
+            handles = getattr(blur_item, 'handles', None)
+            if handles is not None:
+                handles.set_fill_color(crop_color)
+        overlay = getattr(self.image_editor, 'overlay', None)
+        if overlay is not None and getattr(overlay, 'handles', None) is not None:
+            overlay.handles.set_fill_color(crop_color)
+        resize_controller = getattr(self, 'annotation_resize_controller', None)
+        if resize_controller is not None:
+            if resize_controller.handles is not None:
+                resize_controller.handles.set_fill_color(annotation_color)
+            resize_controller.sync_handles()
+
     # ==============================================================
     # Resize / Show
     # ==============================================================

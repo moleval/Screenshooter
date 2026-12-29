@@ -70,6 +70,10 @@ class BaseModeWidget(QFrame):
     def get_mode(self):
         return self._current_mode
 
+    def refresh_theme_icons(self):
+        """Пересоздаёт иконки кнопок под текущую тему."""
+        return
+
 
 class ShapeModeWidget(BaseModeWidget):
     def __init__(self, parent=None):
@@ -86,6 +90,11 @@ class ShapeModeWidget(BaseModeWidget):
         self.rect_btn.setChecked(mode == 'rect')
         self.square_btn.setChecked(mode == 'square')
         self.filled_btn.setChecked(mode == 'filled')
+
+    def refresh_theme_icons(self):
+        self.rect_btn.setIcon(create_shape_mode_icon('rect'))
+        self.square_btn.setIcon(create_shape_mode_icon('square'))
+        self.filled_btn.setIcon(create_shape_mode_icon('filled'))
 
 
 class ShapeModeWidgetEllipse(BaseModeWidget):
@@ -104,6 +113,11 @@ class ShapeModeWidgetEllipse(BaseModeWidget):
         self.circle_btn.setChecked(mode == 'circle')
         self.cloud_btn.setChecked(mode == 'cloud')
 
+    def refresh_theme_icons(self):
+        self.ellipse_btn.setIcon(create_ellipse_mode_icon('ellipse'))
+        self.circle_btn.setIcon(create_ellipse_mode_icon('circle'))
+        self.cloud_btn.setIcon(create_ellipse_mode_icon('cloud'))
+
 
 class ShapeModeWidgetArrow(BaseModeWidget):
     def __init__(self, parent=None):
@@ -120,6 +134,11 @@ class ShapeModeWidgetArrow(BaseModeWidget):
         self.straight_btn.setChecked(mode == 'straight')
         self.curved_btn.setChecked(mode == 'curved')
         self.dimension_btn.setChecked(mode == 'dimension')
+
+    def refresh_theme_icons(self):
+        self.straight_btn.setIcon(create_arrow_mode_icon('straight'))
+        self.curved_btn.setIcon(create_arrow_mode_icon('curved'))
+        self.dimension_btn.setIcon(create_arrow_mode_icon('dimension'))
 
 
 class ArrowHeadWidget(QFrame):
@@ -138,6 +157,10 @@ class ArrowHeadWidget(QFrame):
     def set_current_head_type(self,kind):
         if kind in self.buttons: self.buttons[kind].setChecked(True)
 
+    def refresh_theme_icons(self):
+        for kind, button in self.buttons.items():
+            button.setIcon(create_arrow_head_icon(kind))
+
 
 class LineModeWidget(BaseModeWidget):
     def __init__(self, parent=None):
@@ -154,6 +177,11 @@ class LineModeWidget(BaseModeWidget):
         self.straight_btn.setChecked(mode == 'straight')
         self.dashed_btn.setChecked(mode == 'dashed')
         self.wavy_btn.setChecked(mode == 'wavy')
+
+    def refresh_theme_icons(self):
+        self.straight_btn.setIcon(create_line_mode_icon('straight'))
+        self.dashed_btn.setIcon(create_line_mode_icon('dashed'))
+        self.wavy_btn.setIcon(create_line_mode_icon('wavy'))
 
 
 class LayerModeWidget(BaseModeWidget):
